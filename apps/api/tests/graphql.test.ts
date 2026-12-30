@@ -192,3 +192,106 @@ describe('toMatchViews', () => {
     expect(input.map((m) => m.match_id)).toEqual([1, 2]);
   });
 });
+
+describe('oversized numbers', () => {
+  it('keeps the good matches when one match has a number too big for GraphQL', async () => {
+    const { data, errors } = await run(
+      fakeFetch([...sample, { ...sample[0], net_worth: 4_294_967_295 }]),
+    );
+    expect(errors).toBeUndefined();
+    expect(data?.matchHistory.matches).toHaveLength(sample.length);
+    expect(data?.matchHistory).toMatchObject({ skippedInvalid: 1 });
+  });
+});
+
+function send(fetch: typeof globalThis.fetch, init: RequestInit, search = '') {
+  return createGraphqlApp({ fetch }).fetch(`http://localhost/graphql${search}`, init);
+}
+
+function postJson(fetch: typeof globalThis.fetch, body: Record<string, unknown>) {
+  return send(fetch, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('one matchHistory per query', () => {
+  it.each([
+    [
+      '200 aliases',
+      `{ ${Array.from({ length: 200 }, (_, i) => `a${i}: matchHistory(accountId: "${i + 1}") { totalMatches }`).join(' ')} }`,
+    ],
+    [
+      'aliases hidden in a fragment',
+      `{ ...F } fragment F on Query {
+        a: matchHistory(accountId: "1") { totalMatches }
+        b: matchHistory(accountId: "2") { totalMatches }
+      }`,
+    ],
+  ])('rejects %s without calling the API', async (_name, query) => {
+    const fetch = fakeFetch(sample);
+    const result = (await (await postJson(fetch, { query })).json()) as Result;
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result.errors?.[0]?.message).toBe('Ask for matchHistory only once per query.');
+    expect(result.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+  });
+
+  it('allows several saved queries in one document, since only one of them runs', async () => {
+    const fetch = fakeFetch(sample);
+    const query = `
+      query A { matchHistory(accountId: "1") { totalMatches } }
+      query B { matchHistory(accountId: "2") { totalMatches } }`;
+    const result = (await (await postJson(fetch, { query, operationName: 'B' })).json()) as Result;
+    expect(result.errors).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('requests other websites can send without permission', () => {
+  const query = '{ matchHistory(accountId: "1") { totalMatches } }';
+  const search = `?query=${encodeURIComponent(query)}`;
+  const json = JSON.stringify({ query });
+  const form = new FormData();
+  form.set('operations', json);
+  form.set('map', '{}');
+
+  it.each<[string, number, RequestInit, string]>([
+    ['a link or image', 405, { headers: { accept: 'image/*,*/*' } }, search],
+    ['a web form', 415, { method: 'POST', body: new URLSearchParams({ query }) }, ''],
+    ['a file upload form', 415, { method: 'POST', body: form }, ''],
+    ['plain text', 415, { method: 'POST', body: json }, ''],
+    [
+      'plain text that mentions JSON',
+      415,
+      { method: 'POST', headers: { 'content-type': 'text/plain; application/json' }, body: json },
+      '',
+    ],
+    ['no content type', 415, { method: 'POST', body: new TextEncoder().encode(json) }, ''],
+  ])('refuses %s with HTTP %i', async (_name, status, init, urlSearch) => {
+    const fetch = fakeFetch(sample);
+    const response = await send(fetch, init, urlSearch);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(response.status).toBe(status);
+  });
+
+  it('does not give other sites permission to send JSON', async () => {
+    const response = await send(fakeFetch(sample), {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://example.com',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it.each(['', search])('still opens the GraphQL page in a browser, without running a query (%s)', async (urlSearch) => {
+    const fetch = fakeFetch(sample);
+    const response = await send(fetch, { headers: { accept: 'text/html' } }, urlSearch);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

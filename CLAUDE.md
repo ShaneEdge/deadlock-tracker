@@ -48,5 +48,6 @@ apps/api/src/
   deadlock/client.ts  fetches match history; timeouts, 429s, bad data
   matchHistory.ts     turns API matches into what GraphQL returns
   graphql.ts          schema, input checks, error codes
+  requestGuards.ts    JSON POST only; one matchHistory per query
   server.ts           local HTTP server
 ```

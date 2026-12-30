@@ -121,4 +121,22 @@ describe('fetchMatchHistory — bad data', () => {
     expect(result.matches).toHaveLength(sample.length);
     expect(result.skippedInvalid).toBe(1);
   });
+
+  // GraphQL Int fields are 32-bit; one larger value used to fail the whole query.
+  it.each([
+    ['hero_id', 2 ** 31],
+    ['match_duration_s', 2 ** 31],
+    ['net_worth', 4_294_967_295],
+    ['player_deaths', 2 ** 31],
+    ['game_mode', 2 ** 31],
+    ['game_mode', -(2 ** 31) - 1],
+    ['match_mode', 2 ** 31],
+    ['match_mode', -(2 ** 31) - 1],
+  ])('skips only the match whose %s is too big for GraphQL (%i)', async (field, value) => {
+    const result = await fetchMatchHistory(1001, {
+      fetch: fakeFetch([...sample, { ...first, [field]: value }]),
+    });
+    expect(result.matches).toHaveLength(sample.length);
+    expect(result.skippedInvalid).toBe(1);
+  });
 });

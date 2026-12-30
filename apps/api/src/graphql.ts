@@ -3,6 +3,7 @@ import { createSchema, createYoga } from 'graphql-yoga';
 import { DeadlockApiError, fetchMatchHistory } from './deadlock/client.js';
 import type { ClientOptions, FetchedHistory } from './deadlock/client.js';
 import { toMatchViews } from './matchHistory.js';
+import { jsonPostOnly, oneMatchHistoryPerQuery } from './requestGuards.js';
 
 const DEFAULT_LIMIT = 20;
 const MIN_LIMIT = 1;
@@ -11,7 +12,7 @@ const MAX_ACCOUNT_ID = 4_294_967_295; // account IDs are unsigned 32-bit numbers
 
 const typeDefs = /* GraphQL */ `
   type Query {
-    "A player's matches, newest first."
+    "A player's matches, newest first. Can be asked for only once per query."
     matchHistory(
       "The short SteamID3 number, not the 17-digit SteamID64."
       accountId: ID!
@@ -111,7 +112,8 @@ async function loadHistory(accountId: number, options: ClientOptions): Promise<F
 export function createGraphqlApp(clientOptions: ClientOptions = {}) {
   return createYoga({
     logging: 'warn', // the default logs every request
-    cors: false, // no website uses this yet, so do not let other sites call it
+    cors: false, // stops other sites reading answers; jsonPostOnly stops them sending queries
+    plugins: [jsonPostOnly, oneMatchHistoryPerQuery],
     schema: createSchema({
       typeDefs,
       resolvers: {
