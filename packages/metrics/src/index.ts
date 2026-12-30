@@ -1,11 +1,12 @@
-export { calcSpm, calcDeathsPer10, pooledSpm, pooledDeathsPer10 } from './formulas';
+export { calcSpm, calcDeathsPer10, pooledSpm, pooledDeathsPer10 } from './formulas.js';
 export type {
   RawMatch,
   ClassifiedMatch,
   CountedMatch,
   ExcludedMatch,
   ExclusionReason,
-} from './filtering';
-export { classifyMatch, classifyMatches } from './filtering';
-export type { Metric, GoalProgressResult } from './goals';
-export { computeBaseline, computeGoalProgress, validateGoalTarget } from './goals';
+  FilterConfig,
+} from './filtering.js';
+export { classifyMatch, classifyMatches } from './filtering.js';
+export type { Metric, GoalProgressResult } from './goals.js';
+export { computeBaseline, computeGoalProgress, validateGoalTarget } from './goals.js';

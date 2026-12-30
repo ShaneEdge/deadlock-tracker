@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { computeBaseline, computeGoalProgress, validateGoalTarget } from '../src/goals';
-import type { RawMatch } from '../src/filtering';
+import { computeBaseline, computeGoalProgress, validateGoalTarget } from '../src/goals.js';
+import type { RawMatch } from '../src/filtering.js';
 
 function makeMatch(overrides: Partial<RawMatch> = {}): RawMatch {
   return {

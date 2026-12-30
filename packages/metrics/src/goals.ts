@@ -1,5 +1,5 @@
-import { pooledSpm, pooledDeathsPer10 } from './formulas';
-import type { RawMatch } from './filtering';
+import { pooledSpm, pooledDeathsPer10 } from './formulas.js';
+import type { RawMatch } from './filtering.js';
 
 export type Metric = 'spm' | 'deaths_per_10';
 

@@ -6,6 +6,7 @@
     "packages/*"
   ],
   "scripts": {
+    "build": "npm --workspace packages/metrics run build",
     "test": "vitest run",
     "typecheck": "tsc -p packages/metrics/tsconfig.json",
     "lint": "eslint ."

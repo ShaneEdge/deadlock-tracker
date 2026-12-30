@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calcSpm, calcDeathsPer10, pooledSpm, pooledDeathsPer10 } from '../src/formulas';
+import { calcSpm, calcDeathsPer10, pooledSpm, pooledDeathsPer10 } from '../src/formulas.js';
 
 describe('calcSpm', () => {
   it('42,000 souls in a 35-minute match is 1,200 SPM (spec example)', () => {
