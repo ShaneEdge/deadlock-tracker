@@ -128,8 +128,7 @@ export function computeGoalProgress(
  * When heroId is supplied only that hero's matches appear in either group.
  *
  * Throws if goalCreatedAt is not a valid Date, or if any match has an invalid
- * start_time_s (NaN, Infinity, or negative). Confirm the API's unit is Unix
- * epoch seconds — not milliseconds — in milestone 2.
+ * start_time_s (NaN, Infinity, or negative). The unit is Unix epoch seconds.
  */
 export function splitAtGoalCreation(
   countedMatches: ReadonlyArray<CountedMatch>,
@@ -151,7 +150,7 @@ export function splitAtGoalCreation(
     if (!Number.isFinite(m.match.start_time_s) || m.match.start_time_s < 0) {
       throw new Error(
         `Match ${m.match.match_id} has an invalid start_time_s: ${m.match.start_time_s}. ` +
-        'Confirm the API unit is Unix epoch seconds (not milliseconds) in milestone 2.',
+        'Expected Unix epoch seconds.',
       );
     }
 

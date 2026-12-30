@@ -3,15 +3,18 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace packages/metrics run build",
+    "build": "npm --workspace packages/metrics run build && npm --workspace apps/api run build",
+    "start:api": "npm run build && npm --workspace apps/api run start",
     "test": "vitest run",
-    "typecheck": "tsc -p packages/metrics/tsconfig.json",
+    "typecheck": "npm --workspace packages/metrics run build && tsc -p packages/metrics/tsconfig.json && tsc -p apps/api/tsconfig.json",
     "lint": "eslint ."
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
     "eslint": "^9.0.0",

@@ -1,46 +1,46 @@
 export type ExclusionReason =
   | 'short_match'        // match_duration_s < 600
-  | 'abandoned'          // abandoned_time_s is not null
+  | 'abandoned'          // this player abandoned (abandoned_time_s > 0)
   | 'invalid_outcome'    // player_match_outcome is not 1 (win) or 2 (loss)
   | 'invalid_game_mode'  // game_mode is not in FilterConfig.validGameModes
-  | 'invalid_match_mode'; // match_mode is not in FilterConfig.validMatchModes (when provided)
+  | 'invalid_match_mode'; // match_mode is not in FilterConfig.validMatchModes
 
 export interface RawMatch {
   match_id: string | number;
   match_duration_s: number;
+  /**
+   * Seconds into the match when THIS player abandoned. 0 or null means they did not.
+   * Another player abandoning does not set it.
+   */
   abandoned_time_s: number | null;
   player_match_outcome: number;
-  /** Mode field present on all API match objects. Confirm valid values in milestone 2. */
+  /** The rule set: 1 = normal, 4 = Street Brawl. */
   game_mode: number;
-  /**
-   * Second mode field present alongside game_mode in the API response.
-   * The standard/ranked distinction may live here rather than in game_mode.
-   * Confirm which field and values to use before milestone 2.
-   */
-  match_mode?: number;
+  /** The queue: 1 = unranked ("standard"), 4 = ranked. Street Brawl is also 1. */
+  match_mode: number;
   net_worth: number;
   player_deaths: number;
-  /**
-   * Match start time as Unix epoch seconds (the API field `start_time` is an integer).
-   * Confirm the unit is seconds (not milliseconds) in milestone 2.
-   */
+  /** Match start time in Unix epoch seconds (the API calls this field `start_time`). */
   start_time_s: number;
   hero_id?: number;
 }
 
 export interface FilterConfig {
-  /**
-   * Valid game_mode values. Both standard and ranked mode values belong here.
-   * Pass a non-empty set once confirmed in milestone 2.
-   */
+  /** Accepted game_mode values. Must not be empty. */
   validGameModes: ReadonlySet<number>;
-  /**
-   * Valid match_mode values, or null to skip the check.
-   * Set to null until values are confirmed in milestone 2 — the standard/ranked
-   * distinction may turn out to live in this field instead of game_mode.
-   */
-  validMatchModes: ReadonlySet<number> | null;
+  /** Accepted match_mode values. Must not be empty. */
+  validMatchModes: ReadonlySet<number>;
 }
+
+/**
+ * Standard and ranked matches, confirmed against the live API on 2026-12-30:
+ * standard is game_mode 1 + match_mode 1; ranked is game_mode 1 + match_mode 4.
+ * Both fields are needed: Street Brawl (game_mode 4) also uses match_mode 1.
+ */
+export const CONFIRMED_FILTER_CONFIG: FilterConfig = {
+  validGameModes: new Set([1]),
+  validMatchModes: new Set([1, 4]),
+};
 
 export interface CountedMatch {
   match: RawMatch;
@@ -58,32 +58,28 @@ export type ClassifiedMatch = CountedMatch | ExcludedMatch;
 /**
  * Decide whether one match counts toward averages and goals.
  *
- * Pass a FilterConfig with the valid mode values. Use validMatchModes: null until
- * milestone 2 confirms which field carries the standard/ranked distinction.
+ * Use CONFIRMED_FILTER_CONFIG for real data. A match can have several exclusion reasons.
  */
 export function classifyMatch(match: RawMatch, config: FilterConfig): ClassifiedMatch {
   if (config.validGameModes.size === 0) {
     throw new Error(
-      'FilterConfig.validGameModes is empty — populate it with the confirmed game_mode values before filtering',
+      'FilterConfig.validGameModes is empty — use CONFIRMED_FILTER_CONFIG or add accepted values',
     );
   }
-  if (config.validMatchModes !== null && config.validMatchModes.size === 0) {
+  if (config.validMatchModes.size === 0) {
     throw new Error(
-      'FilterConfig.validMatchModes is an empty Set — either add confirmed values or pass null to skip the check',
+      'FilterConfig.validMatchModes is empty — use CONFIRMED_FILTER_CONFIG or add accepted values',
     );
   }
 
   const reasons: ExclusionReason[] = [];
 
   if (match.match_duration_s < 600) reasons.push('short_match');
-  if (match.abandoned_time_s !== null) reasons.push('abandoned');
+  if (match.abandoned_time_s !== null && match.abandoned_time_s > 0) reasons.push('abandoned');
   if (match.player_match_outcome !== 1 && match.player_match_outcome !== 2)
     reasons.push('invalid_outcome');
   if (!config.validGameModes.has(match.game_mode)) reasons.push('invalid_game_mode');
-  if (config.validMatchModes !== null) {
-    if (match.match_mode === undefined || !config.validMatchModes.has(match.match_mode))
-      reasons.push('invalid_match_mode');
-  }
+  if (!config.validMatchModes.has(match.match_mode)) reasons.push('invalid_match_mode');
 
   if (reasons.length === 0) return { match, counted: true };
   return { match, counted: false, reasons };
