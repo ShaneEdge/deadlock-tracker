@@ -1,11 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { computeBaseline, computeGoalProgress, validateGoalTarget } from '../src/goals.js';
+import {
+  computeBaseline,
+  computeGoalProgress,
+  validateGoalTarget,
+  splitAtGoalCreation,
+} from '../src/goals.js';
 import type { RawMatch, CountedMatch } from '../src/filtering.js';
 
-// Each match is spaced 1 hour apart so sort order == index order.
-// Higher index = more recent match.
+// 2024-01-01T00:00:00Z in Unix seconds. Each index step is 1 hour (3,600 s),
+// so higher index = more recent match and sort order == index order.
+const BASE_S = 1_704_067_200;
+
 function makeCountedMatch(overrides: Partial<RawMatch> = {}, index = 0): CountedMatch {
-  const started_at = new Date(Date.UTC(2024, 0, 1) + index * 3_600_000).toISOString();
   return {
     counted: true,
     match: {
@@ -16,7 +22,7 @@ function makeCountedMatch(overrides: Partial<RawMatch> = {}, index = 0): Counted
       game_mode: 2,
       net_worth: 42_000,
       player_deaths: 7,
-      started_at,
+      start_time_s: BASE_S + index * 3_600,
       ...overrides,
     },
   };
@@ -78,7 +84,7 @@ describe('computeBaseline', () => {
   it('gives the correct baseline when input arrives newest-first', () => {
     const old5 = makeCountedMatches(5, { net_worth: 999_999, match_duration_s: 1800 }, 0);
     const recent20 = makeCountedMatches(20, { net_worth: 42_000, match_duration_s: 1800 }, 5);
-    const newestFirst = [...old5, ...recent20].reverse(); // index 24 … 0
+    const newestFirst = [...old5, ...recent20].reverse();
     const result = computeBaseline('spm', newestFirst);
     expect(result).toBeCloseTo(1400, 1);
   });
@@ -86,7 +92,6 @@ describe('computeBaseline', () => {
   it('gives the correct baseline when input is shuffled', () => {
     const old5 = makeCountedMatches(5, { net_worth: 999_999, match_duration_s: 1800 }, 0);
     const recent20 = makeCountedMatches(20, { net_worth: 42_000, match_duration_s: 1800 }, 5);
-    // Scatter old matches into the middle of the recent ones
     const shuffled = [...recent20.slice(0, 10), ...old5, ...recent20.slice(10)];
     const result = computeBaseline('spm', shuffled);
     expect(result).toBeCloseTo(1400, 1);
@@ -94,9 +99,9 @@ describe('computeBaseline', () => {
 
   it('does not mutate the caller\'s array', () => {
     const matches = makeCountedMatches(5, { net_worth: 42_000, match_duration_s: 2100 });
-    const before = matches.map((m) => m.match.started_at);
+    const before = matches.map((m) => m.match.start_time_s);
     computeBaseline('spm', matches);
-    expect(matches.map((m) => m.match.started_at)).toEqual(before);
+    expect(matches.map((m) => m.match.start_time_s)).toEqual(before);
   });
 });
 
@@ -143,7 +148,7 @@ describe('computeGoalProgress', () => {
   it('clamps progress to 0% when current is worse than baseline', () => {
     const result = computeGoalProgress(
       'spm', 1200, 1500,
-      makeCountedMatches(10, { net_worth: 5_000, match_duration_s: 1800 }), // ~167 SPM
+      makeCountedMatches(10, { net_worth: 5_000, match_duration_s: 1800 }),
     );
     expect(result.status).not.toBe('not_enough_matches');
     if (result.status !== 'not_enough_matches') expect(result.progressPercent).toBe(0);
@@ -152,7 +157,7 @@ describe('computeGoalProgress', () => {
   it('clamps progress to 100% when current exceeds the target', () => {
     const result = computeGoalProgress(
       'spm', 1200, 1500,
-      makeCountedMatches(10, { net_worth: 100_000, match_duration_s: 1800 }), // ~3333 SPM
+      makeCountedMatches(10, { net_worth: 100_000, match_duration_s: 1800 }),
     );
     expect(result.status).not.toBe('not_enough_matches');
     if (result.status !== 'not_enough_matches') expect(result.progressPercent).toBe(100);
@@ -176,7 +181,6 @@ describe('computeGoalProgress', () => {
   });
 
   it('uses only the latest 10 matches when more than 10 are provided', () => {
-    // Indices 0-9 (old10) have terrible SPM; indices 10-19 (recent10) are great.
     const old10 = makeCountedMatches(10, { net_worth: 1_000, match_duration_s: 1800 }, 0);
     const recent10 = makeCountedMatches(10, { net_worth: 54_000, match_duration_s: 1800 }, 10);
     const result = computeGoalProgress('spm', 1200, 1500, [...old10, ...recent10]);
@@ -187,7 +191,7 @@ describe('computeGoalProgress', () => {
   it('uses the latest 10 when input arrives newest-first', () => {
     const old10 = makeCountedMatches(10, { net_worth: 1_000, match_duration_s: 1800 }, 0);
     const recent10 = makeCountedMatches(10, { net_worth: 54_000, match_duration_s: 1800 }, 10);
-    const newestFirst = [...recent10, ...old10]; // index 19 … 0
+    const newestFirst = [...recent10, ...old10];
     const result = computeGoalProgress('spm', 1200, 1500, newestFirst);
     expect(result.status).toBe('complete');
     if (result.status !== 'not_enough_matches') expect(result.currentValue).toBeCloseTo(1800, 0);
@@ -196,7 +200,6 @@ describe('computeGoalProgress', () => {
   it('uses the latest 10 when input is shuffled (old and recent interleaved)', () => {
     const old10 = makeCountedMatches(10, { net_worth: 1_000, match_duration_s: 1800 }, 0);
     const recent10 = makeCountedMatches(10, { net_worth: 54_000, match_duration_s: 1800 }, 10);
-    // Interleave: old[0], recent[0], old[1], recent[1], ...
     const interleaved = old10.flatMap((m, i) => [m, recent10[i]!]);
     const result = computeGoalProgress('spm', 1200, 1500, interleaved);
     expect(result.status).toBe('complete');
@@ -205,8 +208,111 @@ describe('computeGoalProgress', () => {
 
   it('does not mutate the caller\'s array', () => {
     const matches = makeCountedMatches(10, { net_worth: 54_000, match_duration_s: 1800 });
-    const before = matches.map((m) => m.match.started_at);
+    const before = matches.map((m) => m.match.start_time_s);
     computeGoalProgress('spm', 1200, 1500, matches);
-    expect(matches.map((m) => m.match.started_at)).toEqual(before);
+    expect(matches.map((m) => m.match.start_time_s)).toEqual(before);
+  });
+});
+
+// ─── splitAtGoalCreation ──────────────────────────────────────────────────
+
+describe('splitAtGoalCreation', () => {
+  // Goal created 100 seconds after the base timestamp.
+  const goalCreatedAt = new Date((BASE_S + 100) * 1000);
+
+  function matchAt(start_time_s: number, hero_id?: number): CountedMatch {
+    return {
+      counted: true,
+      match: {
+        match_id: start_time_s,
+        match_duration_s: 1800,
+        abandoned_time_s: null,
+        player_match_outcome: 1,
+        game_mode: 2,
+        net_worth: 42_000,
+        player_deaths: 7,
+        start_time_s,
+        hero_id,
+      },
+    };
+  }
+
+  // ── boundary ──────────────────────────────────────────────────────────
+
+  it('puts a match started 1 second before goal creation in before', () => {
+    const { before, after } = splitAtGoalCreation([matchAt(BASE_S + 99)], goalCreatedAt);
+    expect(before).toHaveLength(1);
+    expect(after).toHaveLength(0);
+  });
+
+  it('puts a match started at exactly goal creation time in before', () => {
+    // This match was in progress when the goal was set — it started earlier, belongs in before.
+    const { before, after } = splitAtGoalCreation([matchAt(BASE_S + 100)], goalCreatedAt);
+    expect(before).toHaveLength(1);
+    expect(after).toHaveLength(0);
+  });
+
+  it('puts a match started 1 second after goal creation in after', () => {
+    const { before, after } = splitAtGoalCreation([matchAt(BASE_S + 101)], goalCreatedAt);
+    expect(before).toHaveLength(0);
+    expect(after).toHaveLength(1);
+  });
+
+  it('splits a mixed list at the right boundary', () => {
+    const matches = [
+      matchAt(BASE_S + 50),  // before
+      matchAt(BASE_S + 100), // before — exactly at threshold
+      matchAt(BASE_S + 150), // after
+    ];
+    const { before, after } = splitAtGoalCreation(matches, goalCreatedAt);
+    expect(before).toHaveLength(2);
+    expect(after).toHaveLength(1);
+  });
+
+  // ── hero filter ───────────────────────────────────────────────────────
+
+  it('includes all heroes when heroId is not set', () => {
+    const matches = [matchAt(BASE_S + 50, 10), matchAt(BASE_S + 50, 20), matchAt(BASE_S + 50)];
+    const { before } = splitAtGoalCreation(matches, goalCreatedAt);
+    expect(before).toHaveLength(3);
+  });
+
+  it('filters to only the specified hero in both groups', () => {
+    const matches = [
+      matchAt(BASE_S + 50, 10),  // before, hero 10 ✓
+      matchAt(BASE_S + 50, 20),  // before, wrong hero
+      matchAt(BASE_S + 150, 10), // after, hero 10 ✓
+      matchAt(BASE_S + 150, 20), // after, wrong hero
+    ];
+    const { before, after } = splitAtGoalCreation(matches, goalCreatedAt, 10);
+    expect(before).toHaveLength(1);
+    expect(after).toHaveLength(1);
+    expect(before[0]?.match.hero_id).toBe(10);
+    expect(after[0]?.match.hero_id).toBe(10);
+  });
+
+  it('excludes matches with no hero_id when heroId is set', () => {
+    const { before } = splitAtGoalCreation([matchAt(BASE_S + 50)], goalCreatedAt, 10);
+    expect(before).toHaveLength(0);
+  });
+
+  // ── validation ────────────────────────────────────────────────────────
+
+  it('throws when goalCreatedAt is not a valid Date', () => {
+    expect(() =>
+      splitAtGoalCreation([], new Date('not-a-date')),
+    ).toThrow(/not a valid Date/);
+  });
+
+  it('throws when a match has a NaN start_time_s', () => {
+    expect(() =>
+      splitAtGoalCreation([matchAt(NaN)], goalCreatedAt),
+    ).toThrow(/start_time_s/);
+  });
+
+  it('throws when a match has a negative start_time_s', () => {
+    expect(() =>
+      splitAtGoalCreation([matchAt(-1)], goalCreatedAt),
+    ).toThrow(/start_time_s/);
   });
 });

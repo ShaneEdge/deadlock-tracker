@@ -18,7 +18,7 @@ const baseMatch: RawMatch = {
   game_mode: 2,
   net_worth: 42_000,
   player_deaths: 7,
-  started_at: '2024-01-01T00:00:00Z',
+  start_time_s: 1_704_067_200, // 2024-01-01T00:00:00Z
 };
 
 describe('classifyMatch — game_mode and basic rules', () => {

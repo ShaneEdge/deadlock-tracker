@@ -56,7 +56,7 @@ Excluded matches still appear in the list, with the reason shown.
 ## Goal rules
 
 - A goal has a metric, a target, an optional hero, and a creation time.
-- **Baseline:** pooled average of up to 20 counted matches before the goal was created. At least 5 are required.
+- **Baseline:** pooled average of up to 20 counted matches before the goal was created. At least 5 are required. Calculated once when the goal is created and stored; never recalculated as new matches are played.
 - **Current value:** pooled average of the latest 10 counted matches started after the goal was created.
 - The target must be better than the baseline.
 - With fewer than 4 new matches, show "Not enough matches yet" and the count.
@@ -99,7 +99,7 @@ The browser never calls the Deadlock API directly. The server saves matches and 
 ### Tables
 
 - `players`: account_id, name, avatar_url, last_synced_at
-- `matches`: account_id + match_id (unique together), hero_id, started_at, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
+- `matches`: account_id + match_id (unique together), hero_id, start_time_s, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
 - `goals`: id, owner_id, account_id, metric, target, baseline, hero_id, created_at, status
 
 Without accounts, `owner_id` is a random ID in an HTTP-only cookie. Only that browser can change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
@@ -128,5 +128,6 @@ Each milestone is a separate branch and pull request.
 ## To confirm before milestone 2
 
 - Which field (`game_mode` or `match_mode`) distinguishes standard from ranked, and the numeric values for both modes
+- Whether `start_time` is Unix epoch seconds or milliseconds
 - Whether your own match history is complete and current in the API
 - Whether `net_worth` matches the souls shown in the game's post-match screen

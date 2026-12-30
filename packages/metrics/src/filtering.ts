@@ -20,7 +20,11 @@ export interface RawMatch {
   match_mode?: number;
   net_worth: number;
   player_deaths: number;
-  started_at: string;
+  /**
+   * Match start time as Unix epoch seconds (the API field `start_time` is an integer).
+   * Confirm the unit is seconds (not milliseconds) in milestone 2.
+   */
+  start_time_s: number;
   hero_id?: number;
 }
 

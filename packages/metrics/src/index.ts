@@ -9,4 +9,4 @@ export type {
 } from './filtering.js';
 export { classifyMatch, classifyMatches } from './filtering.js';
 export type { Metric, GoalProgressResult } from './goals.js';
-export { computeBaseline, computeGoalProgress, validateGoalTarget } from './goals.js';
+export { computeBaseline, computeGoalProgress, validateGoalTarget, splitAtGoalCreation } from './goals.js';

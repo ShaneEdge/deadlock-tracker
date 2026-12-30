@@ -7,11 +7,9 @@ const MIN_NEW_MATCHES = 4;  // owner confirmed: > 3 is a sufficient sample
 const BASELINE_WINDOW = 20; // up to 20 counted matches before goal creation
 const CURRENT_WINDOW = 10;  // latest 10 counted matches after goal creation
 
-/** Returns a new array sorted oldest-first by started_at. Never mutates the input. */
+/** Returns a new array sorted oldest-first by start_time_s. Never mutates the input. */
 function sortedByStartTime(matches: ReadonlyArray<CountedMatch>): CountedMatch[] {
-  return [...matches].sort((a, b) =>
-    a.match.started_at.localeCompare(b.match.started_at),
-  );
+  return [...matches].sort((a, b) => a.match.start_time_s - b.match.start_time_s);
 }
 
 function pooled(metric: Metric, matches: ReadonlyArray<CountedMatch>): number {
@@ -42,8 +40,11 @@ export function validateGoalTarget(metric: Metric, baseline: number, target: num
 
 /**
  * Returns the baseline: pooled average of up to the 20 most recent counted matches.
- * Sorts by started_at internally — input order does not matter.
+ * Sorts by start_time_s internally — input order does not matter.
  * Throws when fewer than 5 counted matches are available (spec requirement).
+ *
+ * The baseline is calculated once when the goal is created and stored.
+ * It is never recalculated as new matches are played.
  */
 export function computeBaseline(
   metric: Metric,
@@ -72,7 +73,7 @@ export type GoalProgressResult =
 
 /**
  * Computes how far the player has moved from baseline toward target.
- * Sorts by started_at internally — input order does not matter.
+ * Sorts by start_time_s internally — input order does not matter.
  *
  * Formula: (current − baseline) / (target − baseline), clamped to 0–100%.
  *
@@ -83,7 +84,7 @@ export type GoalProgressResult =
  *
  * The goal is complete only once 10 new matches have been played AND the
  * current value has reached the target. The caller is responsible for passing
- * only matches started after the goal was created.
+ * only matches started after the goal was created (use splitAtGoalCreation).
  */
 export function computeGoalProgress(
   metric: Metric,
@@ -115,4 +116,53 @@ export function computeGoalProgress(
     progressPercent,
     matchesPlayed,
   };
+}
+
+/**
+ * Splits all counted matches into two groups relative to when a goal was created.
+ *
+ * A match belongs in `before` when start_time_s <= the goal creation second.
+ * This correctly handles matches that were in progress when the goal was set:
+ * they started earlier, so their start_time_s is less than the goal creation time.
+ *
+ * When heroId is supplied only that hero's matches appear in either group.
+ *
+ * Throws if goalCreatedAt is not a valid Date, or if any match has an invalid
+ * start_time_s (NaN, Infinity, or negative). Confirm the API's unit is Unix
+ * epoch seconds — not milliseconds — in milestone 2.
+ */
+export function splitAtGoalCreation(
+  countedMatches: ReadonlyArray<CountedMatch>,
+  goalCreatedAt: Date,
+  heroId?: number,
+): { before: CountedMatch[]; after: CountedMatch[] } {
+  if (!Number.isFinite(goalCreatedAt.getTime())) {
+    throw new Error(`goalCreatedAt is not a valid Date: ${goalCreatedAt}`);
+  }
+
+  // Floor to seconds to match start_time_s. A match starting in the same second
+  // as the goal creation is treated as "before" (was already in progress).
+  const thresholdS = Math.floor(goalCreatedAt.getTime() / 1000);
+
+  const before: CountedMatch[] = [];
+  const after: CountedMatch[] = [];
+
+  for (const m of countedMatches) {
+    if (!Number.isFinite(m.match.start_time_s) || m.match.start_time_s < 0) {
+      throw new Error(
+        `Match ${m.match.match_id} has an invalid start_time_s: ${m.match.start_time_s}. ` +
+        'Confirm the API unit is Unix epoch seconds (not milliseconds) in milestone 2.',
+      );
+    }
+
+    if (heroId !== undefined && m.match.hero_id !== heroId) continue;
+
+    if (m.match.start_time_s <= thresholdS) {
+      before.push(m);
+    } else {
+      after.push(m);
+    }
+  }
+
+  return { before, after };
 }
