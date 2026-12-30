@@ -1,5 +1,5 @@
 import { pooledSpm, pooledDeathsPer10 } from './formulas.js';
-import type { RawMatch } from './filtering.js';
+import type { CountedMatch } from './filtering.js';
 
 export type Metric = 'spm' | 'deaths_per_10';
 
@@ -7,14 +7,21 @@ const MIN_NEW_MATCHES = 4;  // owner confirmed: > 3 is a sufficient sample
 const BASELINE_WINDOW = 20; // up to 20 counted matches before goal creation
 const CURRENT_WINDOW = 10;  // latest 10 counted matches after goal creation
 
-function pooled(metric: Metric, matches: ReadonlyArray<RawMatch>): number {
+/** Returns a new array sorted oldest-first by started_at. Never mutates the input. */
+function sortedByStartTime(matches: ReadonlyArray<CountedMatch>): CountedMatch[] {
+  return [...matches].sort((a, b) =>
+    a.match.started_at.localeCompare(b.match.started_at),
+  );
+}
+
+function pooled(metric: Metric, matches: ReadonlyArray<CountedMatch>): number {
   if (metric === 'spm') {
     return pooledSpm(
-      matches.map((m) => ({ netWorth: m.net_worth, durationSeconds: m.match_duration_s })),
+      matches.map((m) => ({ netWorth: m.match.net_worth, durationSeconds: m.match.match_duration_s })),
     );
   }
   return pooledDeathsPer10(
-    matches.map((m) => ({ deaths: m.player_deaths, durationSeconds: m.match_duration_s })),
+    matches.map((m) => ({ deaths: m.match.player_deaths, durationSeconds: m.match.match_duration_s })),
   );
 }
 
@@ -34,14 +41,16 @@ export function validateGoalTarget(metric: Metric, baseline: number, target: num
 }
 
 /**
- * Returns the baseline value: pooled average of up to 20 counted matches before the goal.
+ * Returns the baseline: pooled average of up to the 20 most recent counted matches.
+ * Sorts by started_at internally — input order does not matter.
  * Throws when fewer than 5 counted matches are available (spec requirement).
  */
 export function computeBaseline(
   metric: Metric,
-  countedMatchesBeforeGoal: ReadonlyArray<RawMatch>,
+  countedMatchesBeforeGoal: ReadonlyArray<CountedMatch>,
 ): number {
-  const window = countedMatchesBeforeGoal.slice(-BASELINE_WINDOW);
+  const sorted = sortedByStartTime(countedMatchesBeforeGoal);
+  const window = sorted.slice(-BASELINE_WINDOW);
   if (window.length < 5) {
     throw new Error(
       `Baseline requires at least 5 counted matches, got ${window.length}`,
@@ -63,6 +72,7 @@ export type GoalProgressResult =
 
 /**
  * Computes how far the player has moved from baseline toward target.
+ * Sorts by started_at internally — input order does not matter.
  *
  * Formula: (current − baseline) / (target − baseline), clamped to 0–100%.
  *
@@ -72,13 +82,14 @@ export type GoalProgressResult =
  *   (2.5 − 3.0) / (2.0 − 3.0) = −0.5 / −1.0 = 50%
  *
  * The goal is complete only once 10 new matches have been played AND the
- * current value has reached the target.
+ * current value has reached the target. The caller is responsible for passing
+ * only matches started after the goal was created.
  */
 export function computeGoalProgress(
   metric: Metric,
   baseline: number,
   target: number,
-  countedMatchesAfterGoal: ReadonlyArray<RawMatch>,
+  countedMatchesAfterGoal: ReadonlyArray<CountedMatch>,
 ): GoalProgressResult {
   const matchesPlayed = countedMatchesAfterGoal.length;
 
@@ -86,7 +97,8 @@ export function computeGoalProgress(
     return { status: 'not_enough_matches', matchesPlayed, needed: MIN_NEW_MATCHES };
   }
 
-  const window = countedMatchesAfterGoal.slice(-CURRENT_WINDOW);
+  const sorted = sortedByStartTime(countedMatchesAfterGoal);
+  const window = sorted.slice(-CURRENT_WINDOW);
   const currentValue = pooled(metric, window);
 
   const rawProgress = (currentValue - baseline) / (target - baseline);

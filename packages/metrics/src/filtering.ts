@@ -58,6 +58,17 @@ export type ClassifiedMatch = CountedMatch | ExcludedMatch;
  * milestone 2 confirms which field carries the standard/ranked distinction.
  */
 export function classifyMatch(match: RawMatch, config: FilterConfig): ClassifiedMatch {
+  if (config.validGameModes.size === 0) {
+    throw new Error(
+      'FilterConfig.validGameModes is empty — populate it with the confirmed game_mode values before filtering',
+    );
+  }
+  if (config.validMatchModes !== null && config.validMatchModes.size === 0) {
+    throw new Error(
+      'FilterConfig.validMatchModes is an empty Set — either add confirmed values or pass null to skip the check',
+    );
+  }
+
   const reasons: ExclusionReason[] = [];
 
   if (match.match_duration_s < 600) reasons.push('short_match');

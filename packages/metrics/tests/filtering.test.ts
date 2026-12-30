@@ -106,6 +106,26 @@ describe('classifyMatch — match_mode field', () => {
   });
 });
 
+describe('FilterConfig validation', () => {
+  it('throws when validGameModes is empty', () => {
+    expect(() =>
+      classifyMatch(baseMatch, { validGameModes: new Set(), validMatchModes: null }),
+    ).toThrow(/validGameModes is empty/);
+  });
+
+  it('throws when validMatchModes is an empty Set (null skips the check; empty Set is a mistake)', () => {
+    expect(() =>
+      classifyMatch(baseMatch, { validGameModes: new Set([2]), validMatchModes: new Set() }),
+    ).toThrow(/validMatchModes is an empty Set/);
+  });
+
+  it('does not throw when validMatchModes is null', () => {
+    expect(() =>
+      classifyMatch(baseMatch, { validGameModes: new Set([2]), validMatchModes: null }),
+    ).not.toThrow();
+  });
+});
+
 describe('classifyMatches', () => {
   it('classifies a mixed list correctly', () => {
     const results = classifyMatches(
