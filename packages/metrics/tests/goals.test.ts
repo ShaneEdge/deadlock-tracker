@@ -19,7 +19,9 @@ function makeCountedMatch(overrides: Partial<RawMatch> = {}, index = 0): Counted
       match_duration_s: 1800,
       abandoned_time_s: null,
       player_match_outcome: 1,
-      game_mode: 2,
+      game_mode: 1,
+
+      match_mode: 1,
       net_worth: 42_000,
       player_deaths: 7,
       start_time_s: BASE_S + index * 3_600,
@@ -228,7 +230,9 @@ describe('splitAtGoalCreation', () => {
         match_duration_s: 1800,
         abandoned_time_s: null,
         player_match_outcome: 1,
-        game_mode: 2,
+        game_mode: 1,
+
+        match_mode: 1,
         net_worth: 42_000,
         player_deaths: 7,
         start_time_s,

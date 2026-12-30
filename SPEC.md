@@ -46,12 +46,22 @@ Decisions:
 
 Both standard and ranked matches count. Exclude a match from averages and goals when any of these is true:
 
-- Its mode is not standard or ranked. The API exposes both `game_mode` and `match_mode`; confirm which field and which values distinguish standard/ranked before milestone 2.
+- Its mode is not standard or ranked (see the table below)
 - `match_duration_s` is under 600
-- `abandoned_time_s` is not null
+- `abandoned_time_s` is above 0. This means **this player** abandoned, at that many seconds into the match. 0 or null means they did not; another player abandoning does not set it.
 - `player_match_outcome` is not 1 (win) or 2 (loss)
 
-Excluded matches still appear in the list, with the reason shown.
+A match can have several reasons. Excluded matches still appear in the list, with every reason shown.
+
+| Mode | `game_mode` | `match_mode` | Counts |
+| --- | --- | --- | --- |
+| Standard | 1 (normal) | 1 (unranked) | Yes |
+| Ranked | 1 (normal) | 4 (ranked) | Yes |
+| Street Brawl | 4 (street brawl) | 1 (unranked) | No |
+
+Both fields must be checked, because Street Brawl shares `match_mode` 1 with standard.
+
+`player_match_outcome` values: 0 invalid, 1 win, 2 loss, 3 penalized, 4 penalized party, 5 not scored.
 
 ## Goal rules
 
@@ -78,7 +88,9 @@ Base URL: `https://api.deadlock-api.com` (community-run, not endorsed by Valve)
 - `account_id` is a SteamID3 number, not the longer SteamID64.
 - Do not use `force_refetch`. It is limited to 1 request per hour per IP.
 - Search defaults to players with at least 5 matches in the last 30 days. Lower `min_matches_played_last_30d` so inactive players can be found.
-- Match history can return 429. Show saved matches and when they were last updated.
+- Match history can return 429. The API documents that a 429 may still contain its stored matches: use them and mark them stale. Otherwise show our saved matches and when they were last updated (from milestone 4).
+- `start_time` is in Unix seconds.
+- An unknown player returns an empty list, not an error.
 - Validate every response at runtime; the API can change without notice.
 
 ## Architecture
@@ -125,9 +137,17 @@ Each milestone is a separate branch and pull request.
 - [ ] Type checks, linting, and tests pass in CI on every pull request.
 - [ ] The README links to the live app and explains two technical decisions.
 
-## To confirm before milestone 2
+## Confirmed in milestone 2
 
-- Which field (`game_mode` or `match_mode`) distinguishes standard from ranked, and the numeric values for both modes
-- Whether `start_time` is Unix epoch seconds or milliseconds
-- Whether your own match history is complete and current in the API
-- Whether `net_worth` matches the souls shown in the game's post-match screen
+Checked on 2026-12-30 against one real account with 447 matches.
+
+- **Modes:** the values above match Valve's published enums. Rank changes appeared only on `match_mode` 4, and Street Brawl scores only on `game_mode` 4. The match metadata endpoint gave the same modes by name for one match of each type.
+- **`start_time`:** Unix seconds. The metadata endpoint shows the same times as dates.
+- **`abandoned_time_s`:** 0 when the player did not abandon. In all 3 non-zero matches it equalled that player's own `abandon_match_time_s` in the match metadata. In 4 matches where only someone else abandoned, it was 0.
+- **`net_worth`:** matches the souls shown in the game for the 5 matches compared.
+- **History:** recent matches are present and current.
+
+Still unconfirmed:
+
+- Whether older history is complete. Only recent matches were compared with the game.
+- Matches before about March 2025 had `player_match_outcome` 0 on this account, so they do not count.
