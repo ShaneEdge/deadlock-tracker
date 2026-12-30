@@ -44,9 +44,9 @@ Decisions:
 
 ### Which matches count
 
-Exclude a match from averages and goals when any of these is true:
+Both standard and ranked matches count. Exclude a match from averages and goals when any of these is true:
 
-- It is not the standard game mode (confirm the `game_mode` values first)
+- Its mode is not standard or ranked. The API exposes both `game_mode` and `match_mode`; confirm which field and which values distinguish standard/ranked before milestone 2.
 - `match_duration_s` is under 600
 - `abandoned_time_s` is not null
 - `player_match_outcome` is not 1 (win) or 2 (loss)
@@ -56,10 +56,10 @@ Excluded matches still appear in the list, with the reason shown.
 ## Goal rules
 
 - A goal has a metric, a target, an optional hero, and a creation time.
-- **Baseline:** pooled average of up to 20 counted matches before the goal was created. At least 5 are required.
+- **Baseline:** pooled average of up to 20 counted matches before the goal was created. At least 5 are required. Calculated once when the goal is created and stored; never recalculated as new matches are played.
 - **Current value:** pooled average of the latest 10 counted matches started after the goal was created.
 - The target must be better than the baseline.
-- With fewer than 5 new matches, show "Not enough matches yet" and the count.
+- With fewer than 4 new matches, show "Not enough matches yet" and the count.
 - **Progress:** `(current - baseline) / (target - baseline)`, limited to 0-100%. This works for both metrics.
 - The goal is met when the current value reaches the target with 10 new matches played.
 
@@ -99,7 +99,7 @@ The browser never calls the Deadlock API directly. The server saves matches and 
 ### Tables
 
 - `players`: account_id, name, avatar_url, last_synced_at
-- `matches`: account_id + match_id (unique together), hero_id, started_at, duration_s, net_worth, deaths, outcome, game_mode, abandoned_time_s
+- `matches`: account_id + match_id (unique together), hero_id, start_time_s, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
 - `goals`: id, owner_id, account_id, metric, target, baseline, hero_id, created_at, status
 
 Without accounts, `owner_id` is a random ID in an HTTP-only cookie. Only that browser can change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
@@ -127,6 +127,7 @@ Each milestone is a separate branch and pull request.
 
 ## To confirm before milestone 2
 
-- Which `game_mode` value is the standard mode
+- Which field (`game_mode` or `match_mode`) distinguishes standard from ranked, and the numeric values for both modes
+- Whether `start_time` is Unix epoch seconds or milliseconds
 - Whether your own match history is complete and current in the API
 - Whether `net_worth` matches the souls shown in the game's post-match screen
