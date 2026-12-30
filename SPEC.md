@@ -1,0 +1,132 @@
+# Deadlock Improvement Tracker: Version 1 Spec
+
+## Purpose
+
+Stat sites show Deadlock players what happened. This app answers a narrower question: **am I getting better at the one thing I chose to work on?**
+
+A player finds their profile, sees recent matches, sets one goal, and tracks progress on it using only matches played after the goal was set.
+
+## Version 1 scope
+
+**Included**
+
+1. Find a player by Steam name.
+2. Show recent matches with souls per minute and deaths per 10 minutes.
+3. Chart both stats over time, with an optional hero filter.
+4. Set one active goal on one stat.
+5. Show progress from a starting baseline toward the target.
+6. Automated tests, CI, and a public deployment.
+
+**Not included**
+
+- User accounts or Steam login
+- Leaderboards, player comparisons, or build advice
+- Stats at a point within a match, such as deaths before 10 minutes
+- Scheduled syncing or the Raspberry Pi display
+
+## Metrics
+
+| Metric | Formula | Better |
+| --- | --- | --- |
+| Souls per minute (SPM) | `net_worth / (match_duration_s / 60)` | Higher |
+| Deaths per 10 minutes | `player_deaths / (match_duration_s / 600)` | Lower |
+
+Example: 42,000 souls and 7 deaths in a 35-minute match is 1,200 SPM and 2.0 deaths per 10 minutes.
+
+Decisions:
+
+- **Deaths are shown per 10 minutes.** It is deaths per minute times 10. "2.0" is easier to read than "0.2".
+- **SPM uses final net worth.** This is the souls figure in match history. Label it "based on final net worth", because it may differ from total souls collected.
+- **Averages across matches are pooled.** Divide total souls by total minutes; do not average each match's SPM. This stops short matches from counting as much as long ones.
+  - Match A: 30,000 souls in 25 minutes (1,200 SPM)
+  - Match B: 60,000 souls in 40 minutes (1,500 SPM)
+  - Correct: 90,000 / 65 = 1,385 SPM. Averaging the two rates would give 1,350.
+
+### Which matches count
+
+Exclude a match from averages and goals when any of these is true:
+
+- It is not the standard game mode (confirm the `game_mode` values first)
+- `match_duration_s` is under 600
+- `abandoned_time_s` is not null
+- `player_match_outcome` is not 1 (win) or 2 (loss)
+
+Excluded matches still appear in the list, with the reason shown.
+
+## Goal rules
+
+- A goal has a metric, a target, an optional hero, and a creation time.
+- **Baseline:** pooled average of up to 20 counted matches before the goal was created. At least 5 are required.
+- **Current value:** pooled average of the latest 10 counted matches started after the goal was created.
+- The target must be better than the baseline.
+- With fewer than 5 new matches, show "Not enough matches yet" and the count.
+- **Progress:** `(current - baseline) / (target - baseline)`, limited to 0-100%. This works for both metrics.
+- The goal is met when the current value reaches the target with 10 new matches played.
+
+SPM varies by hero, so the form should suggest choosing a hero.
+
+## Data source
+
+Base URL: `https://api.deadlock-api.com` (community-run, not endorsed by Valve)
+
+| Need | Endpoint |
+| --- | --- |
+| Find a player | `GET /v1/players/steam-search?search_query=...` |
+| Match history | `GET /v1/players/{account_id}/match-history` |
+| Hero names | `GET /v1/assets/heroes` |
+
+- `account_id` is a SteamID3 number, not the longer SteamID64.
+- Do not use `force_refetch`. It is limited to 1 request per hour per IP.
+- Search defaults to players with at least 5 matches in the last 30 days. Lower `min_matches_played_last_30d` so inactive players can be found.
+- Match history can return 429. Show saved matches and when they were last updated.
+- Validate every response at runtime; the API can change without notice.
+
+## Architecture
+
+```text
+React + TypeScript  ->  Node + GraphQL  ->  Postgres
+                              |
+                              v
+                        Deadlock API
+```
+
+- `apps/web`: React, Vite, TypeScript
+- `apps/api`: Node, TypeScript, GraphQL
+- `packages/metrics`: pure functions for metrics and goal rules, with no network or database code
+
+The browser never calls the Deadlock API directly. The server saves matches and refreshes a player at most once every 10 minutes.
+
+### Tables
+
+- `players`: account_id, name, avatar_url, last_synced_at
+- `matches`: account_id + match_id (unique together), hero_id, started_at, duration_s, net_worth, deaths, outcome, game_mode, abandoned_time_s
+- `goals`: id, owner_id, account_id, metric, target, baseline, hero_id, created_at, status
+
+Without accounts, `owner_id` is a random ID in an HTTP-only cookie. Only that browser can change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
+
+## Milestones
+
+Each milestone is a separate branch and pull request.
+
+1. **Metrics package.** Formulas, match filtering, and goal rules, with unit tests.
+2. **One real player.** The server fetches and validates match history and returns it through GraphQL.
+3. **Match page.** Player search, match list, and loading, empty, and error states.
+4. **Database.** Save matches, avoid duplicates, and apply the 10-minute refresh rule.
+5. **Goals.** Create a goal and show its progress.
+6. **Charts and release.** Trend charts, one end-to-end test, CI, deployment, and a README.
+
+## Done when
+
+- [ ] A new visitor can go from search to a saved goal without instructions.
+- [ ] The worked examples above exist as passing tests.
+- [ ] Syncing the same player twice creates no duplicate matches.
+- [ ] If the Deadlock API is down, saved matches still load with a clear notice.
+- [ ] A different browser cannot edit the goal.
+- [ ] Type checks, linting, and tests pass in CI on every pull request.
+- [ ] The README links to the live app and explains two technical decisions.
+
+## To confirm before milestone 2
+
+- Which `game_mode` value is the standard mode
+- Whether your own match history is complete and current in the API
+- Whether `net_worth` matches the souls shown in the game's post-match screen
