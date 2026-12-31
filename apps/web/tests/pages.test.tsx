@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Goal, GoalStart, Match, MatchHistory, Player, PlayerSearch } from '../src/api.js';
+import type { Goal, GoalStart, Match, MatchHistory, Player, PlayerSearch, WinRate } from '../src/api.js';
 import { App } from '../src/App.js';
 import { formatDate, parseTarget } from '../src/format.js';
 
@@ -26,6 +26,16 @@ const lash: Match = {
   exclusionReasons: [],
 };
 
+const winRate = (changes: Partial<WinRate> = {}): WinRate => ({
+  wins: 13,
+  losses: 11,
+  noResult: 0,
+  winPercent: 1300 / 24,
+  smallSample: false,
+  ...changes,
+});
+const noWinRate = winRate({ wins: 0, losses: 0, winPercent: null });
+
 const history = (changes: Partial<MatchHistory> = {}): MatchHistory => ({
   totalMatches: changes.matches?.length ?? 1,
   skippedInvalid: 0,
@@ -34,6 +44,7 @@ const history = (changes: Partial<MatchHistory> = {}): MatchHistory => ({
   nextUpdateAt: '2025-06-11T12:10:00.000Z',
   updateProblem: null,
   recentAverages: { matchesUsed: 10, spm: 1184.6, deathsPer10: 2.14 },
+  winRates: { standard: winRate(), ranked: winRate() },
   matches: [lash],
   ...changes,
 });
@@ -505,6 +516,45 @@ describe('player page', () => {
     expect(heroes()).toHaveLength(60);
     expect(document.activeElement?.textContent).toContain('Hero no. 50');
     expect(fetch.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('win rates', () => {
+  const openRates = async (standard: WinRate, ranked: WinRate) => {
+    openHistory(history({ winRates: { standard, ranked } }));
+    return (await screen.findByRole('heading', { name: 'Win rates' })).closest('section')!;
+  };
+
+  it('shows both modes, and the small-sample note only where it applies', async () => {
+    const section = await openRates(
+      winRate(),
+      winRate({ wins: 1, losses: 1, winPercent: 50, smallSample: true }),
+    );
+    const [standard, ranked] = [...section.querySelectorAll('dl > div')].map((div) => div.textContent);
+    expect(standard).toBe('Standard54.2%(13 wins, 11 losses)');
+    expect(ranked).toBe('Ranked50.0%(1 win, 1 loss)Small sample: fewer than 20 results');
+  });
+
+  it('says there are no results instead of showing 0%', async () => {
+    const section = await openRates({ ...noWinRate, noResult: 2 }, noWinRate);
+    expect(within(section).getByText('No standard wins or losses recorded yet')).toBeTruthy();
+    expect(within(section).getByText('No ranked matches yet')).toBeTruthy();
+    expect(section.textContent).not.toContain('%');
+  });
+
+  it('keeps one line visible and the rest behind a closed control', async () => {
+    const section = await openRates(winRate({ noResult: 53 }), winRate({ noResult: 1 }));
+    const line = within(section).getByText('All saved matches with a recorded win or loss.');
+    expect(line.closest('details')).toBeNull();
+    // A native control, so the browser handles the keyboard.
+    const details = within(section).getByText('How this is counted').closest('details')!;
+    expect(details.open).toBe(false);
+    expect([...details.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'Short matches count.',
+      'Street Brawl and other modes don’t count.',
+      'The game usually records matches the player left early without a win or loss, so they’re usually left out.',
+      '53 standard matches and 1 ranked match had no win or loss recorded, so they are left out.',
+    ]);
   });
 });
 

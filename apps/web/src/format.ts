@@ -1,4 +1,4 @@
-import type { Match, Metric, Outcome, RecentAverages } from './api.js';
+import type { Match, Metric, Outcome, RecentAverages, WinRate, WinRates } from './api.js';
 
 // All rounding happens here. `undefined` as the language means "whatever the browser uses".
 const NO_VALUE = '–';
@@ -105,6 +105,21 @@ export function exclusionReasons(match: Pick<Match, 'exclusionReasons' | 'gameMo
 export function averagesTitle({ matchesUsed }: RecentAverages): string {
   if (matchesUsed >= 10) return 'Last 10 counted matches';
   return `Based on ${plural(matchesUsed, 'counted match', 'counted matches')} (fewer than 10 available)`;
+}
+
+export function winLossText({ wins, losses }: WinRate): string {
+  return `(${plural(wins, 'win', 'wins')}, ${plural(losses, 'loss', 'losses')})`;
+}
+
+export function noWinRateText(mode: string, { noResult }: WinRate): string {
+  return noResult === 0
+    ? `No ${mode} matches yet`
+    : `No ${mode} wins or losses recorded yet`;
+}
+
+export function noResultText({ standard, ranked }: WinRates): string {
+  const counts = `${plural(standard.noResult, 'standard match', 'standard matches')} and ${plural(ranked.noResult, 'ranked match', 'ranked matches')}`;
+  return `${counts} had no win or loss recorded, so they are left out.`;
 }
 
 /** Rounds minutes up, so nobody is told to come back too early. */

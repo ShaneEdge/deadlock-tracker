@@ -6,8 +6,11 @@ export type {
   ExcludedMatch,
   ExclusionReason,
   FilterConfig,
+  Mode,
 } from './filtering.js';
-export { classifyMatch, classifyMatches, CONFIRMED_FILTER_CONFIG } from './filtering.js';
+export { classifyMatch, classifyMatches, CONFIRMED_FILTER_CONFIG, toMode } from './filtering.js';
+export type { WinRate, WinRates } from './winRates.js';
+export { computeWinRates, SMALL_SAMPLE_BELOW } from './winRates.js';
 export type { Metric, GoalProgressResult, GoalCompletion } from './goals.js';
 export {
   BASELINE_WINDOW,
