@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  compareToStart,
   computeBaseline,
   computeGoalProgress,
+  findGoalCompletion,
   validateGoalTarget,
   splitAtGoalCreation,
 } from '../src/goals.js';
@@ -213,6 +215,67 @@ describe('computeGoalProgress', () => {
     const before = matches.map((m) => m.match.start_time_s);
     computeGoalProgress('spm', 1200, 1500, matches);
     expect(matches.map((m) => m.match.start_time_s)).toEqual(before);
+  });
+});
+
+// ─── findGoalCompletion ───────────────────────────────────────────────────
+
+describe('findGoalCompletion', () => {
+  /** One 30-minute match per number, each with that many souls per minute. */
+  const played = (...spms: number[]) =>
+    spms.map((spm, i) => makeCountedMatch({ net_worth: spm * 30, match_duration_s: 1800 }, i));
+  const times = (count: number, spm: number) => Array<number>(count).fill(spm);
+
+  it('remembers a goal met at match 12, even after slipping by match 15', () => {
+    // Matches 3-12 are the first run of 10 that averages 1,400.
+    const matches = played(1000, 1000, ...times(10, 1400), 500, 500, 500);
+    expect(computeGoalProgress('spm', 1290, 1400, matches).status).toBe('in_progress');
+    const met = findGoalCompletion('spm', 1290, 1400, matches);
+    expect(met?.match.match.match_id).toBe(11);
+    expect(met?.value).toBeCloseTo(1400, 6);
+  });
+
+  it('needs 10 matches', () => {
+    expect(findGoalCompletion('spm', 1290, 1400, played(...times(9, 2000)))).toBeNull();
+    expect(findGoalCompletion('spm', 1290, 1400, played(...times(10, 2000)))).not.toBeNull();
+  });
+
+  it('gives null when the target was never reached, or nothing was played', () => {
+    expect(findGoalCompletion('spm', 1290, 1400, played(...times(30, 1399)))).toBeNull();
+    expect(findGoalCompletion('spm', 1290, 1400, [])).toBeNull();
+  });
+
+  it('does not depend on the order of the input', () => {
+    const matches = played(1000, 1000, ...times(10, 1400), 500).reverse();
+    expect(findGoalCompletion('spm', 1290, 1400, matches)?.match.match.match_id).toBe(11);
+  });
+
+  it('works for deaths, where lower is better', () => {
+    const matches = makeCountedMatches(10, { player_deaths: 3, match_duration_s: 1800 });
+    expect(findGoalCompletion('deaths_per_10', 1.5, 1, matches)?.value).toBeCloseTo(1, 6);
+    expect(findGoalCompletion('deaths_per_10', 1.5, 0.99, matches)).toBeNull();
+  });
+});
+
+describe('compareToStart', () => {
+  it.each([
+    ['spm', 1290, 1350, 'better'],
+    ['spm', 1290, 1262, 'worse'],
+    ['spm', 1290, 1290, 'same'],
+    ['deaths_per_10', 1.5, 1.2, 'better'],
+    ['deaths_per_10', 1.5, 1.8, 'worse'],
+    ['deaths_per_10', 1.5, 1.5, 'same'],
+  ] as const)('%s from %d to %d is %s', (metric, baseline, current, expected) => {
+    expect(compareToStart(metric, baseline, current)).toBe(expected);
+  });
+});
+
+describe('the first real goal: 1,290.4 to 1,400 souls per minute', () => {
+  it('is about 54% done at an average of 1,350', () => {
+    const matches = makeCountedMatches(6, { net_worth: 1350 * 30, match_duration_s: 1800 });
+    const result = computeGoalProgress('spm', 1290.4, 1400, matches);
+    if (result.status === 'not_enough_matches') throw new Error('expected progress');
+    expect(result.progressPercent).toBeCloseTo(54.38, 2);
   });
 });
 

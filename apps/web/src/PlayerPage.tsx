@@ -3,6 +3,7 @@ import { getMatchHistory, getPlayer } from './api.js';
 import type { MatchHistory, RecentAverages, UpdateProblem } from './api.js';
 import { Avatar } from './Avatar.js';
 import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural, roundUpToMinute } from './format.js';
+import { GoalSection } from './GoalSection.js';
 import { MatchList } from './MatchList.js';
 import { PageHeading } from './PageHeading.js';
 import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
@@ -52,6 +53,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
       {history.status === 'done' && history.value.totalMatches > 0 && (
         <>
           <Averages averages={history.value.recentAverages} />
+          <GoalSection accountId={accountId} />
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>
             <p className="muted">{countText(history.value)} Times are in your local time.</p>

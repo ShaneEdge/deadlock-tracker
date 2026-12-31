@@ -2,7 +2,17 @@ import { readFileSync } from 'node:fs';
 import { vi } from 'vitest';
 import { fetchMatchHistory } from '../src/deadlock/client.js';
 import type { ClientOptions } from '../src/deadlock/client.js';
+import type { GoalStore } from '../src/db/goalStore.js';
+import { createGoals } from '../src/goals.js';
 import { createGraphqlApp } from '../src/graphql.js';
+
+const noGoals: GoalStore = {
+  now: async () => new Date(),
+  load: async () => null,
+  create: async () => null,
+  markMet: async () => {},
+  end: async () => {},
+};
 
 /**
  * The app without a database: every request goes to the (fake) Deadlock API and nothing is
@@ -24,6 +34,7 @@ export function createTestApp(clientOptions: ClientOptions, allowedHosts?: Reado
         };
       },
       profiles: { saveProfile: async () => {}, loadProfile: async () => null },
+      goals: createGoals(noGoals, (accountId) => fetchMatchHistory(accountId, clientOptions)),
     },
     clientOptions,
     allowedHosts,

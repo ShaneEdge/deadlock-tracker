@@ -126,6 +126,117 @@ export async function getMatchHistory(
   return data.matchHistory;
 }
 
+export type Metric = 'SPM' | 'DEATHS_PER_10';
+
+/** The averages and dates are null when there are too few matches. */
+export interface GoalStartOption {
+  /** Null means all heroes. */
+  heroId: number | null;
+  heroName: string | null;
+  countedMatches: number;
+  matchesUsed: number;
+  spm: number | null;
+  deathsPer10: number | null;
+  firstMatchAt: string | null;
+  lastMatchAt: string | null;
+}
+
+export interface GoalStart {
+  matchesNeeded: number;
+  suggestedHeroId: number | null;
+  options: GoalStartOption[];
+}
+
+export interface Goal {
+  id: string;
+  metric: Metric;
+  heroId: number | null;
+  heroName: string | null;
+  target: number;
+  baseline: number;
+  createdAt: string;
+  status: 'ACTIVE' | 'MET';
+  /** Null once the goal is met. */
+  newMatches: number | null;
+  matchesNeeded: number;
+  matchesToMeet: number;
+  /** Null until there are enough new matches. */
+  current: number | null;
+  progressPercent: number | null;
+  comparedToStart: 'BETTER' | 'SAME' | 'WORSE' | null;
+  atTarget: boolean;
+  metAt: string | null;
+}
+
+const GOAL_FIELDS = `id metric heroId heroName target baseline createdAt status newMatches
+  matchesNeeded matchesToMeet current progressPercent comparedToStart atTarget metAt`;
+
+export async function getGoalStart(accountId: string, signal?: AbortSignal): Promise<GoalStart> {
+  const data = await send<{ goalStart: GoalStart }>(
+    `query ($accountId: ID!) {
+      goalStart(accountId: $accountId) {
+        matchesNeeded
+        suggestedHeroId
+        options {
+          heroId heroName countedMatches matchesUsed spm deathsPer10 firstMatchAt lastMatchAt
+        }
+      }
+    }`,
+    { accountId },
+    signal,
+  );
+  return data.goalStart;
+}
+
+/** This browser's goal for the player. Null when it has none, or sent no cookie. */
+export async function getGoal(accountId: string, signal?: AbortSignal): Promise<Goal | null> {
+  const data = await send<{ goal: Goal | null }>(
+    `query ($accountId: ID!) { goal(accountId: $accountId) { ${GOAL_FIELDS} } }`,
+    { accountId },
+    signal,
+  );
+  return data.goal;
+}
+
+export interface NewGoal {
+  accountId: string;
+  metric: Metric;
+  heroId: number | null;
+  target: number;
+  expectedBaseline: number;
+}
+
+/**
+ * Gets the cookie first, in its own request. If the browser drops it, the second request
+ * arrives without it and the server saves nothing, so no goal is left that nobody can reach.
+ */
+export async function saveGoal(goal: NewGoal): Promise<Goal> {
+  await send('mutation { startOwner }', {});
+  const data = await send<{ setGoal: Goal }>(
+    `mutation (
+      $accountId: ID!, $metric: Metric!, $heroId: Int, $target: Float!, $expectedBaseline: Float!
+    ) {
+      setGoal(
+        accountId: $accountId, metric: $metric, heroId: $heroId
+        target: $target, expectedBaseline: $expectedBaseline
+      ) { ${GOAL_FIELDS} }
+    }`,
+    { ...goal },
+  );
+  return data.setGoal;
+}
+
+/** Null once ended. Gives the goal back if it turns out to be met. */
+export async function endGoal(accountId: string, goalId: string): Promise<Goal | null> {
+  const data = await send<{ endGoal: Goal | null }>(
+    `mutation ($accountId: ID!, $goalId: ID!) {
+      endGoal(accountId: $accountId, goalId: $goalId) { ${GOAL_FIELDS} }
+    }`,
+    { accountId, goalId },
+  );
+  return data.endGoal;
+}
+
 interface GraphqlAnswer<T> {
   data?: T | null;
   errors?: Array<{
@@ -136,8 +247,8 @@ interface GraphqlAnswer<T> {
 
 async function send<T>(
   query: string,
-  variables: Record<string, string>,
-  signal: AbortSignal,
+  variables: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
   let answer: GraphqlAnswer<T>;
   try {

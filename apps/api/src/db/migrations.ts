@@ -29,6 +29,25 @@ const MIGRATIONS = [
     abandoned_time_s integer,
     PRIMARY KEY (account_id, match_id)
   );`,
+  // owner_id is a hash of the browser's cookie, never the cookie itself.
+  `CREATE TABLE goals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id text NOT NULL,
+    account_id bigint NOT NULL REFERENCES players,
+    hero_id integer,
+    metric text NOT NULL CHECK (metric IN ('spm', 'deaths_per_10')),
+    target double precision NOT NULL,
+    baseline double precision NOT NULL,
+    baseline_matches integer NOT NULL,
+    created_at timestamptz NOT NULL,
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'met', 'ended')),
+    met_at timestamptz,
+    met_value double precision,
+    ended_at timestamptz,
+    CHECK ((status = 'met') = (met_at IS NOT NULL AND met_value IS NOT NULL))
+  );
+  CREATE UNIQUE INDEX one_active_goal ON goals (owner_id, account_id) WHERE status = 'active';
+  CREATE INDEX goals_by_owner ON goals (owner_id, account_id, created_at);`,
 ];
 
 /** Any fixed number works; it only has to be the same in every copy of the server. */

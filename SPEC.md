@@ -72,6 +72,12 @@ Both fields must be checked, because Street Brawl shares `match_mode` 1 with sta
 - With fewer than 4 new matches, show "Not enough matches yet" and the count.
 - **Progress:** `(current - baseline) / (target - baseline)`, limited to 0-100%. This works for both metrics.
 - The goal is met when the current value reaches the target with 10 new matches played.
+- **Once met, a goal stays met.** Every run of 10 new matches is checked in order, so a goal is met even if the player slipped back before anyone opened the page. The page keeps showing the average that met it until a new goal is set.
+- Progress stops at 0%, so the page also says when the player is doing worse than at the start.
+- A match being played when the goal is saved counts in neither average, because it started earlier.
+- If the starting average changed after the player saw it, nothing is saved and the new one is shown.
+- One active goal per player page in each browser. It can be ended, and then another can be set.
+- Targets are whole numbers for SPM, and have up to 2 decimals for deaths. Goals show deaths with 2 decimals.
 
 SPM varies by hero, so the form should suggest choosing a hero.
 
@@ -129,9 +135,14 @@ A refresh only happens when someone opens the player's page, and only once `next
 
 - `players`: account_id, name, avatar_url, last_synced_at (last success), next_sync_at, last_problem, last_skipped_invalid, last_missing
 - `matches`: account_id + match_id (unique together), hero_id, start_time_s, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
-- `goals`: id, owner_id, account_id, metric, target, baseline, hero_id, created_at, status
+- `goals`: id, owner_id, account_id, hero_id (empty means all heroes), metric, target, baseline, baseline_matches, created_at, status (active, met or ended), met_at, met_value, ended_at
 
-Without accounts, `owner_id` is a random ID in an HTTP-only cookie. Only that browser can change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
+Without accounts, a goal belongs to a random secret in a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). `owner_id` is a SHA-256 hash of it, so reading the database is not enough to take over a goal. Only that browser can see or change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
+
+The cookie is sent only when someone presses Save, in a request of its own. If it does not come back with the goal, nothing is saved, so no goal is left that nobody can reach. After saving, the page loads the goal again and says so if this browser did not keep the cookie.
+
+- Safari may reject `Secure` cookies on `http://localhost`, so goals may not work there during development. A deployed site must use HTTPS.
+- `localhost` and `127.0.0.1` are different addresses to a browser, so a goal set on one does not show on the other.
 
 ## Milestones
 
