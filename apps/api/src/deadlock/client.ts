@@ -29,6 +29,8 @@ export interface FetchedHistory {
   matches: ApiMatch[];
   /** How many matches were dropped because they failed validation. */
   skippedInvalid: number;
+  /** The IDs of dropped matches, where the ID itself was readable. */
+  skippedIds: number[];
   /** True when the API was rate limited and sent its stored copy instead. */
   stale: boolean;
   /** How long the API asked us to wait, when it said so with a stored copy. */
@@ -57,14 +59,30 @@ export async function fetchMatchHistory(
     if (stored !== null && stored.rows.length > 0) {
       return {
         matches: stored.rows,
-        skippedInvalid: stored.skippedInvalid,
+        skippedInvalid: stored.rejected.length,
+        skippedIds: readableIds(stored.rejected),
         stale: true,
         retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')),
       };
     }
   }
-  const { rows, skippedInvalid } = readList(response, text, apiMatchSchema, 'matches');
-  return { matches: rows, skippedInvalid, stale: false, retryAfterSeconds: null };
+  const { rows, rejected } = readList(response, text, apiMatchSchema, 'matches');
+  return {
+    matches: rows,
+    skippedInvalid: rejected.length,
+    skippedIds: readableIds(rejected),
+    stale: false,
+    retryAfterSeconds: null,
+  };
+}
+
+const matchIdOnly = apiMatchSchema.pick({ match_id: true });
+
+function readableIds(rejected: unknown[]): number[] {
+  return rejected.flatMap((row) => {
+    const result = matchIdOnly.safeParse(row);
+    return result.success ? [result.data.match_id] : [];
+  });
 }
 
 /**
@@ -165,10 +183,10 @@ function readList<Schema extends z.ZodType>(
       `The Deadlock API sent something that is not a list of ${what}.`,
     );
   }
-  if (parsed.rows.length === 0 && parsed.skippedInvalid > 0) {
+  if (parsed.rows.length === 0 && parsed.rejected.length > 0) {
     throw new DeadlockApiError(
       'UPSTREAM_BAD_DATA',
-      `None of the ${parsed.skippedInvalid} ${what} from the Deadlock API were in the expected format.`,
+      `None of the ${parsed.rejected.length} ${what} from the Deadlock API were in the expected format.`,
     );
   }
   return parsed;
@@ -176,8 +194,8 @@ function readList<Schema extends z.ZodType>(
 
 interface ParsedRows<Row> {
   rows: Row[];
-  /** How many rows were dropped because they failed validation. */
-  skippedInvalid: number;
+  /** The rows that failed validation, exactly as they were sent. */
+  rejected: unknown[];
 }
 
 /** Keeps the rows that pass validation. Returns null when the text is not a JSON list. */
@@ -194,13 +212,13 @@ function parseRows<Schema extends z.ZodType>(
   if (!Array.isArray(body)) return null;
 
   const rows: Array<z.output<Schema>> = [];
-  let skippedInvalid = 0;
+  const rejected: unknown[] = [];
   for (const row of body) {
     const result = schema.safeParse(row);
     if (result.success) rows.push(result.data);
-    else skippedInvalid += 1;
+    else rejected.push(row);
   }
-  return { rows, skippedInvalid };
+  return { rows, rejected };
 }
 
 /** Retry-After is either a number of seconds or a date. */

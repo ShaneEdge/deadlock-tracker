@@ -45,6 +45,11 @@ export function formatDate(
   }).format(date);
 }
 
+/** Dates are shown without seconds, so "after 12:05" could be too early. This gives 12:06. */
+export function roundUpToMinute(iso: string): string {
+  return new Date(Math.ceil(Date.parse(iso) / 60_000) * 60_000).toISOString();
+}
+
 const STREET_BRAWL = 4;
 
 export function modeName(match: Pick<Match, 'mode' | 'gameMode'>): string {

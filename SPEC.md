@@ -121,7 +121,7 @@ A refresh only happens when someone opens the player's page, and only once `next
 
 - One database statement checks and moves this time, so requests arriving together cause one API call, even across several servers.
 - A sync that outlives its minute saves nothing if another sync has started.
-- Saved matches are never deleted. A match absent from an answer is kept, and the page mentions how many were absent. This still counts as a success.
+- Saved matches are never deleted. A match absent from an answer is kept, and the page mentions how many were absent. This still counts as a success. A damaged match is not absent. If its ID is unreadable it could be any saved match, so the count of absent matches is lowered by one for each.
 - These count as failures and do not change `last_synced_at`: an error, unusable data, a 429 (even with stored matches, which only fill gaps), and an empty answer for a player with saved matches.
 - With the database off, the API is not asked for matches, because this rule could not be kept.
 

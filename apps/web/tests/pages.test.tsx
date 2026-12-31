@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Match, MatchHistory, Player, PlayerSearch } from '../src/api.js';
 import { App } from '../src/App.js';
+import { formatDate } from '../src/format.js';
 
 const owl: Player = { accountId: '1001', name: 'Night Owl', avatarUrl: null, matchesLast30Days: 42 };
 
@@ -218,6 +219,7 @@ describe('errors', () => {
     ['RATE_LIMITED', {}, 'Too many requests right now', 'Wait a minute'],
     ['UPSTREAM_TIMEOUT', { retryAfterSeconds: 61 }, "The Deadlock API isn't working right now", 'Try again in 2 minutes.'],
     ['DATABASE_UNAVAILABLE', {}, "This app's database isn't running", 'npm run db:up'],
+    ['DATABASE_LOGIN_FAILED', {}, "This app can't log in to its database", 'Check PGPASSWORD in .env.'],
     ['SYNC_IN_PROGRESS', { retryAfterSeconds: 58 }, "This player's matches are still loading", 'a few seconds'],
     ['UPSTREAM_TIMEOUT', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
     ['UPSTREAM_UNAVAILABLE', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
@@ -386,6 +388,28 @@ describe('player page', () => {
     expect(notice).toMatch(/Reload after .*2025.* to check again\./);
     expect(screen.getByText('Lash')).toBeTruthy();
     expect(screen.getByText(/^Last updated/)).toBeTruthy();
+  });
+
+  it.each([
+    ['2025-06-11T12:05:50.000Z', '2025-06-11T12:06:00.000Z'],
+    ['2025-06-11T12:05:00.001Z', '2025-06-11T12:06:00.000Z'],
+    ['2025-06-11T12:59:01.000Z', '2025-06-11T13:00:00.000Z'],
+    ['2025-06-11T12:05:00.000Z', '2025-06-11T12:05:00.000Z'],
+  ])('never says to reload too early: %s becomes %s', async (nextUpdateAt, shown) => {
+    openHistory(history({ updateProblem: 'UPSTREAM_TIMEOUT', nextUpdateAt }));
+    await screen.findByText('These matches may be out of date');
+    expect(screen.getByRole('status').textContent).toContain(`Reload after ${formatDate(shown)} to`);
+  });
+
+  it('shows one consistent notice when there are no matches and the latest check failed', async () => {
+    openHistory(history({ matches: [], updateProblem: 'UPSTREAM_TIMEOUT' }));
+    await screen.findByText('No matches found for this player');
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).not.toMatch(/saved matches|out of date/);
+    expect(notice.textContent).toMatch(/The latest check failed: .*did not answer in time/);
+    expect(notice.textContent).toMatch(/Last successful check: .*2025/);
+    expect(notice.textContent).toMatch(/Reload after .*2025/);
+    expect(within(notice).getAllByRole('heading')).toHaveLength(1);
   });
 
   it.each([

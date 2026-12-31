@@ -316,6 +316,21 @@ describe('failed syncs', () => {
     expect(history).toMatchObject({ problem: 'STALE_COPY', lastUpdatedAt: null });
   });
 
+  it.each([...FAILURES, ['EMPTY_ANSWER', () => fakeFetch([])] as (typeof FAILURES)[number]])(
+    'forgets damaged matches from an older answer after %s',
+    async (problem, failing) => {
+      const damaged = match(2, { net_worth: 'broken' });
+      expect((await sync([match(1), damaged])).skippedInvalid).toBe(1);
+      await pass('10 minutes');
+      expect(await server(failing())(PLAYER)).toMatchObject({ problem, skippedInvalid: 0 });
+    },
+  );
+
+  it('still reports damaged matches that came with an older copy', async () => {
+    const damaged = match(2, { net_worth: 'broken' });
+    expect(await sync([match(1), damaged], { status: 429 })).toMatchObject({ skippedInvalid: 1 });
+  });
+
   it('clears the problem after a success', async () => {
     await sync(matches(1), { status: 429 });
     await pass('1 minute');
@@ -353,6 +368,29 @@ describe('answers with matches missing', () => {
     const after = await sync([match(1, { net_worth: 'broken' }), match(2)]);
     expect(after.matches).toHaveLength(2);
     expect(after.matches).toEqual(expect.arrayContaining(before.matches));
-    expect(after.skippedInvalid).toBe(1);
+    // The API did send it, so it is damaged, not absent.
+    expect(after).toMatchObject({ skippedInvalid: 1, missing: 0 });
+  });
+
+  it('counts damaged and absent matches separately', async () => {
+    await sync(matches(1, 2, 3, 4));
+    await pass('10 minutes');
+    const after = await sync([match(1, { net_worth: 'broken' }), match(2)]);
+    expect(after).toMatchObject({ skippedInvalid: 1, missing: 2 });
+  });
+
+  // Each unreadable ID might be one of the saved matches, so only the rest are surely absent.
+  it.each([
+    [1, 2],
+    [2, 1],
+    [3, 0],
+    [5, 0],
+  ])('with %i unreadable IDs and 3 matches unaccounted for, reports %i as absent', async (unreadable, missing) => {
+    await sync(matches(1, 2, 3, 4));
+    await pass('10 minutes');
+    const broken = [null, 'x', -1, 1.5, undefined].slice(0, unreadable);
+    const after = await sync([match(4), ...broken.map((match_id) => ({ ...sample[0], match_id }))]);
+    expect(ids(after)).toEqual([1, 2, 3, 4]);
+    expect(after).toMatchObject({ skippedInvalid: unreadable, missing });
   });
 });

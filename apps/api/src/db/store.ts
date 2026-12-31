@@ -12,7 +12,7 @@ export interface SavedHistory {
   matches: ApiMatch[];
   /** Matches in the last answer that failed validation. */
   skippedInvalid: number;
-  /** Saved matches that were not in the last successful answer. */
+  /** Saved matches that were certainly not in the last successful answer. */
   missing: number;
   /** The last successful sync. Null if there has never been one. */
   lastUpdatedAt: Date | null;
@@ -70,10 +70,14 @@ export function createStore(db: Database) {
         }
 
         const [saved] = await query(
-          `SELECT count(*) AS total, count(*) FILTER (WHERE match_id <> ALL ($2::bigint[])) AS missing
+          `SELECT count(*) AS total, count(*) FILTER (WHERE match_id <> ALL ($2::bigint[])) AS unaccounted
            FROM matches WHERE account_id = $1`,
-          [accountId, matches.map((match) => match.match_id)],
+          [accountId, [...matches.map((match) => match.match_id), ...answer.skippedIds]],
         );
+        // A damaged match with an unreadable ID could be any of the unaccounted ones. Leave out
+        // one for each, so we never call a match absent when the API may have sent it.
+        const unreadable = answer.skippedInvalid - answer.skippedIds.length;
+        const missing = Math.max(0, Number(saved?.unaccounted) - unreadable);
         if (matches.length === 0 && Number(saved?.total) > 0) {
           await recordFailure(query, accountId, 'EMPTY_ANSWER', null);
           return;
@@ -89,7 +93,7 @@ export function createStore(db: Database) {
              last_skipped_invalid = $2,
              last_missing = $3
            WHERE account_id = $1`,
-          [accountId, answer.skippedInvalid, Number(saved?.missing)],
+          [accountId, answer.skippedInvalid, missing],
         );
       });
     },
@@ -171,8 +175,10 @@ async function recordFailure(
     Math.max(retryAfterSeconds ?? 0, MIN_WAIT_AFTER_FAILURE_S),
     MAX_WAIT_AFTER_FAILURE_S,
   );
+  // Any damaged matches we counted came from an older answer, so forget them.
   await query(
-    `UPDATE players SET last_problem = $2, next_sync_at = now() + make_interval(secs => $3)
+    `UPDATE players SET last_problem = $2, last_skipped_invalid = 0,
+       next_sync_at = now() + make_interval(secs => $3)
      WHERE account_id = $1`,
     [accountId, problem, wait],
   );

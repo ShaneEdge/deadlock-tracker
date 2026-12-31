@@ -76,6 +76,18 @@ function describe(error: ApiError): { title: string; body: ReactNode; canRetry: 
         ),
         canRetry: true,
       };
+    case 'DATABASE_LOGIN_FAILED':
+      return {
+        title: "This app can't log in to its database",
+        body: (
+          <>
+            The database is running but refused the login. Check <code>PGPASSWORD</code> in{' '}
+            <code>.env</code>. It must be the password the database was first started with. Then
+            restart the app.
+          </>
+        ),
+        canRetry: true,
+      };
     case 'SERVER_OFF':
       return {
         title: "Can't reach this app's server",

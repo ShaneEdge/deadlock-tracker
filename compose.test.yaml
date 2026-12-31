@@ -7,8 +7,11 @@ services:
     environment:
       POSTGRES_USER: test
       POSTGRES_DB: test
-      # No password: it holds only made-up data and only this computer can reach it.
       POSTGRES_HOST_AUTH_METHOD: trust
+    command: ['postgres', '-c', 'hba_file=/etc/postgresql/pg_hba.conf']
+    configs:
+      - source: pg_hba
+        target: /etc/postgresql/pg_hba.conf
     ports:
       - '127.0.0.1:5433:5432'
     tmpfs:
@@ -18,3 +21,12 @@ services:
       interval: 1s
       timeout: 3s
       retries: 60
+
+configs:
+  pg_hba:
+    # No password: it holds only made-up data and only this computer can reach it. The one
+    # exception is an account that tests use to check what a wrong password does.
+    content: |
+      local all all trust
+      host all needs_password all scram-sha-256
+      host all all all trust

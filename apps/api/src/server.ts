@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { createDatabase } from './db/database.js';
+import { createDatabase, DatabaseUnavailableError } from './db/database.js';
 import { createStore } from './db/store.js';
 import { createGraphqlApp } from './graphql.js';
 import { createMatchSync } from './syncMatches.js';
@@ -19,5 +19,10 @@ createServer(app).listen(PORT, HOST, () => {
 // connects by itself once the database is on.
 database.query('SELECT 1').then(
   () => console.log('Database ready.'),
-  () => console.warn('Player pages need the database. Start it with: npm run db:up'),
+  (error: unknown) =>
+    console.warn(
+      error instanceof DatabaseUnavailableError && error.code === 'DATABASE_LOGIN_FAILED'
+        ? 'Player pages need the database. Check PGPASSWORD in .env, then restart the app.'
+        : 'Player pages need the database. Start it with: npm run db:up',
+    ),
 );

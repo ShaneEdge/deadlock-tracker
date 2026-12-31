@@ -67,7 +67,11 @@ const typeDefs = /* GraphQL */ `
     totalMatches: Int!
     "Matches in the last answer that were ignored because their format was unexpected."
     skippedInvalid: Int!
-    "Saved matches that were not in the last successful update. They are still included here."
+    """
+    Saved matches that were certainly not in the last successful update. They are still included
+    here. Damaged matches are not counted, and one with an unreadable ID lowers this by one,
+    because it could have been any of them.
+    """
     missingFromLastUpdate: Int!
     "UTC date and time of the last successful update. Null if there has never been one."
     lastUpdatedAt: String
@@ -173,7 +177,7 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
   } catch (error) {
     if (error instanceof SearchInputError) throw badInput(error.message);
     if (error instanceof DatabaseUnavailableError) {
-      throw new GraphQLError(error.message, { extensions: { code: 'DATABASE_UNAVAILABLE' } });
+      throw new GraphQLError(error.message, { extensions: { code: error.code } });
     }
     if (error instanceof SyncInProgressError) {
       const { message, retryAfterSeconds } = error;

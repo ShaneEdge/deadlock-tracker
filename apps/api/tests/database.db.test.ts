@@ -108,6 +108,43 @@ describe('when the database is off', () => {
   });
 });
 
+describe('when the password is wrong', () => {
+  const user = 'needs_password';
+  const password = 'correct-password';
+  beforeAll(async () => {
+    await test.db.query(`DROP ROLE IF EXISTS ${user}`);
+    await test.db.query(`CREATE ROLE ${user} SUPERUSER LOGIN PASSWORD '${password}'`);
+  });
+  afterAll(() => test.db.query(`DROP ROLE IF EXISTS ${user}`));
+
+  it.each([
+    ['wrong', { user, password: 'wrong-password' }],
+    ['empty', { user, password: '' }],
+  ])('says to check it, without details (%s)', async (_name, login) => {
+    const fetch = routedFetch({ history: json(sample) });
+    const { errors } = await createApp(open({ ...test.settings, ...login }), fetch)(HISTORY);
+    expect(errors?.[0]?.extensions?.code).toBe('DATABASE_LOGIN_FAILED');
+    expect(JSON.stringify(errors)).not.toMatch(/needs_password|correct|wrong|127\.0|5433|SASL/);
+    expect(calledPaths(fetch)).toEqual([]);
+  });
+
+  it('leaves no connections open when it is empty', async () => {
+    const db = open({ ...test.settings, user, password: '' });
+    for (let i = 0; i < 3; i += 1) await db.query('SELECT 1').catch(() => {});
+    await vi.waitFor(async () => {
+      const rows = await test.db.query(
+        "SELECT pid FROM pg_stat_activity WHERE state = 'starting'",
+      );
+      expect(rows).toEqual([]);
+    });
+  });
+
+  it('works with the right one', async () => {
+    const db = open({ ...test.settings, user, password });
+    expect(await db.query('SELECT current_user::text AS name')).toEqual([{ name: user }]);
+  });
+});
+
 describe('when connections are cut', () => {
   const cutAll = (name: string) =>
     test.db.query(

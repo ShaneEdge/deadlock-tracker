@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import { getMatchHistory, getPlayer } from './api.js';
 import type { MatchHistory, RecentAverages, UpdateProblem } from './api.js';
 import { Avatar } from './Avatar.js';
-import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural } from './format.js';
+import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural, roundUpToMinute } from './format.js';
 import { MatchList } from './MatchList.js';
 import { PageHeading } from './PageHeading.js';
 import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
@@ -91,6 +91,10 @@ const PROBLEMS: Record<UpdateProblem, string> = {
 };
 
 function Notices({ history }: { history: MatchHistory }) {
+  const problem = history.updateProblem && PROBLEMS[history.updateProblem];
+  const nextCheck =
+    history.nextUpdateAt &&
+    ` Reload after ${formatDate(roundUpToMinute(history.nextUpdateAt))} to check again.`;
   return (
     <>
       {history.totalMatches === 0 && (
@@ -98,14 +102,20 @@ function Notices({ history }: { history: MatchHistory }) {
           <p>
             They may not have played Deadlock, or the Deadlock API may not have their matches.
           </p>
-          {history.lastUpdatedAt && <p>Last checked {formatDate(history.lastUpdatedAt)}.</p>}
+          {problem && (
+            <p>
+              The latest check failed: {problem}.{nextCheck}
+            </p>
+          )}
+          {history.lastUpdatedAt && (
+            <p>Last successful check: {formatDate(history.lastUpdatedAt)}.</p>
+          )}
         </StatusMessage>
       )}
-      {history.updateProblem && (
+      {problem && history.totalMatches > 0 && (
         <StatusMessage title="These matches may be out of date">
           <p>
-            {PROBLEMS[history.updateProblem]}, so this page shows saved matches.
-            {history.nextUpdateAt && ` Reload after ${formatDate(history.nextUpdateAt)} to check again.`}
+            {problem}, so this page shows saved matches.{nextCheck}
           </p>
         </StatusMessage>
       )}

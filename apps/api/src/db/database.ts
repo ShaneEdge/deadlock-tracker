@@ -6,12 +6,26 @@ const CONNECT_TIMEOUT_MS = 3_000;
 const STATEMENT_TIMEOUT_MS = 10_000;
 const NO_ANSWER_TIMEOUT_MS = 12_000;
 
+const MESSAGES = {
+  DATABASE_UNAVAILABLE: "This app's database is not available right now.",
+  DATABASE_LOGIN_FAILED: 'This app could not log in to its database.',
+};
+
 /** The message is safe to show to users. The real reason is in `cause` and the server log. */
 export class DatabaseUnavailableError extends Error {
+  readonly code: keyof typeof MESSAGES;
+
   constructor(cause: unknown) {
-    super("This app's database is not available right now.", { cause });
+    const code = isLoginFailure(cause) ? 'DATABASE_LOGIN_FAILED' : 'DATABASE_UNAVAILABLE';
+    super(MESSAGES[code], { cause });
     this.name = 'DatabaseUnavailableError';
+    this.code = code;
   }
+}
+
+/** The database is running, but refused the username or password. */
+function isLoginFailure(error: unknown): boolean {
+  return error instanceof pg.DatabaseError && (error.code ?? '').startsWith('28');
 }
 
 export type Row = Record<string, unknown>;
@@ -36,6 +50,9 @@ export function createDatabase(settings: pg.PoolConfig = {}): Database {
     statement_timeout: STATEMENT_TIMEOUT_MS,
     query_timeout: NO_ANSWER_TIMEOUT_MS,
     ...settings,
+    // With no password, `pg` gives up halfway through logging in and leaves the connection
+    // open. Sending a wrong one instead makes Postgres refuse and close it.
+    password: settings.password || process.env.PGPASSWORD || 'not-set',
   });
   // Without this listener, losing an unused connection would stop the whole server.
   pool.on('error', logLostConnection);
