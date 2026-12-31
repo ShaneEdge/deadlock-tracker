@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Stat sites show Deadlock players what happened. This app answers a narrower question: **am I getting better at the one thing I chose to work on?**
+Stat sites show Deadlock players what happened. This app answers a narrower question: **where do my matches get decided, and what should I work on next?**
 
-A player finds their profile, sees recent matches, sets one goal, and tracks progress on it using only matches played after the goal was set.
+A player finds their profile, sees recent matches and how their mid game goes together with winning, sets one goal, and tracks progress on it using only matches played after the goal was set.
 
 ## Version 1 scope
 
@@ -12,17 +12,18 @@ A player finds their profile, sees recent matches, sets one goal, and tracks pro
 
 1. Find a player by Steam name.
 2. Show recent matches with souls per minute and deaths per 10 minutes.
-3. Chart both stats over time, with an optional hero filter.
-4. Set one active goal on one stat.
-5. Show progress from a starting baseline toward the target.
-6. Show separate standard and ranked win rates.
+3. Show separate standard and ranked win rates.
+4. Show how souls earned from 20 to 30 minutes go together with winning.
+5. Set one active goal on one stat.
+6. Show progress from a starting baseline toward the target.
 7. Automated tests, CI, and a public deployment.
 
 **Not included**
 
 - User accounts or Steam login
 - Leaderboards, player comparisons, or build advice
-- Stats at a point within a match, such as deaths before 10 minutes
+- Stats at a point within a match, other than the mid game
+- Goals for the mid game
 - Scheduled syncing or the Raspberry Pi display
 
 ## Metrics
@@ -76,6 +77,21 @@ The player page shows two win rates, standard and ranked, using the modes in the
 - The server calculates them from the matches it has already loaded, with no extra Deadlock API calls.
 - The page always shows "All saved matches with a recorded win or loss." The other rules are behind "How this is counted".
 
+### Mid game, 20 to 30 minutes
+
+The player page compares matches where the player kept up with the average enemy's souls in this stretch with matches where they fell behind.
+
+- **Matches used:** the newest 100 counted matches that lasted at least 30:00, standard and ranked together. Win or loss comes from the saved match.
+- **Souls in the stretch:** net worth at 30:00 minus net worth at 20:00. The enemy figure is the average of all six enemies. It is not adjusted for heroes: in the analysis behind this section, adjusting changed almost nothing.
+- **Fell behind** means more than 10% below the average enemy. Exactly 10% below counts as kept up.
+- **Usable** means 12 players, 6 on each side, this player among them, both samples for the player and every enemy, and enemies who earned more than 0. Other matches are left out, and the page says how many.
+- Standard and ranked are always separate, and are never added together.
+- Each group shows its win rate, its wins and matches, and how many of the mode's matches it holds.
+- **With fewer than 20 matches in either group,** only wins and matches are shown, with no percentages and no conclusion.
+- **A difference is named only when it is clear:** at least 10 points, with a 95% likely range (Newcombe) that excludes zero. Otherwise the page says there is no clear difference.
+- The wording describes and never promises. A match already going badly can cause low souls, so this can't show that more souls cause wins.
+- Anyone can open any player's page, so this section says "this player", never "you".
+
 ## Goal rules
 
 - A goal has a metric, a target, an optional hero, and a creation time.
@@ -104,6 +120,7 @@ Base URL: `https://api.deadlock-api.com` (community-run, not endorsed by Valve)
 | Match history | `GET /v1/players/{account_id}/match-history` |
 | Look up a player by ID | `GET /v1/players/steam?account_ids=...` |
 | Hero names | `GET /v1/assets/heroes` |
+| Souls over time in many matches | `GET /v1/matches/metadata?match_ids=...` |
 
 - `account_id` is a SteamID3 number, not the longer SteamID64.
 - Do not use `force_refetch`. It is limited to 1 request per hour per IP.
@@ -144,10 +161,26 @@ A refresh only happens when someone opens the player's page, and only once `next
 - These count as failures and do not change `last_synced_at`: an error, unusable data, a 429 (even with stored matches, which only fill gaps), and an empty answer for a player with saved matches.
 - With the database off, the API is not asked for matches, because this rule could not be kept.
 
+### When the mid game is loaded
+
+The page asks for this on its own, after the matches are shown, so it can never hold up or break the rest. It is one bulk request, for at most 100 matches, with its own reservation (`next_mid_game_at`). It never changes `next_sync_at`.
+
+| Event | What happens next |
+| --- | --- |
+| Request starts | Reserved for 1 minute. The request stops after 30 seconds |
+| Success | The reservation ends. Only matches without an answer are asked for next time |
+| 429, other error, timeout or unusable data | Wait 1 minute, or the API's wait time if longer, up to 1 hour. No match uses up a try |
+| A match can be used | Saved, and never asked for again for this player |
+| A match can never be used, such as when the player opted out of tracking | Saved as unusable, and never asked for again |
+| A match is absent or damaged in the answer | Tried again after 1 hour, then after 1 day, then never |
+
+Saved numbers are always shown, whatever happens to the request.
+
 ### Tables
 
-- `players`: account_id, name, avatar_url, last_synced_at (last success), next_sync_at, last_problem, last_skipped_invalid, last_missing
+- `players`: account_id, name, avatar_url, last_synced_at (last success), next_sync_at, last_problem, last_skipped_invalid, last_missing, next_mid_game_at, mid_game_problem
 - `matches`: account_id + match_id (unique together), hero_id, start_time_s, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
+- `mid_game`: account_id + match_id (unique together), status (ready, unusable or missing), own_souls, enemy_souls_total, tries, next_try_at. Holds nothing that identifies other players
 - `goals`: id, owner_id, account_id, hero_id (empty means all heroes), metric, target, baseline, baseline_matches, created_at, status (active, met or ended), met_at, met_value, ended_at
 
 Without accounts, a goal belongs to a random secret in a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). `owner_id` is a SHA-256 hash of it, so reading the database is not enough to take over a goal. Only that browser can see or change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
@@ -166,7 +199,12 @@ Each milestone is a separate branch and pull request.
 3. **Match page.** Player search, match list, and loading, empty, and error states.
 4. **Database.** Save matches, avoid duplicates, and apply the refresh rule.
 5. **Goals.** Create a goal and show its progress.
-6. **Charts and release.** Trend charts, one end-to-end test, CI, deployment, and a README. Set `ALLOWED_HOSTS` to the real web address when deploying; it replaces the default, and without it the server refuses every visitor.
+6. **Mid game.** Souls from 20 to 30 minutes, and how they go together with winning.
+7. **Release.** One end-to-end test, CI, deployment, and a README. Set `ALLOWED_HOSTS` to the real web address when deploying; it replaces the default, and without it the server refuses every visitor.
+
+### After launch
+
+- Trend charts for both stats over time, with an optional hero filter.
 
 ## Done when
 
@@ -174,6 +212,7 @@ Each milestone is a separate branch and pull request.
 - [ ] The worked examples above exist as passing tests.
 - [ ] Syncing the same player twice creates no duplicate matches.
 - [ ] If the Deadlock API is down, saved matches still load with a clear notice.
+- [ ] If the mid game cannot be loaded, the rest of the player page still works.
 - [ ] A different browser cannot edit the goal.
 - [ ] Type checks, linting, and tests pass in CI on every pull request.
 - [ ] The README links to the live app and explains two technical decisions.
@@ -201,3 +240,11 @@ Checked on 2026-12-30 against the live API.
 - **No results:** name search answers HTTP 404. This is an empty result, not an outage.
 - **Personal data:** search results include real names, countries and friend lists. The server drops them.
 - **Heroes:** the list has 65 entries, including disabled heroes, and is about 1.2 MB.
+
+## Confirmed in milestone 6
+
+Checked on 2026-12-30 with one live bulk request for 100 matches.
+
+- **Cost:** 3 seconds, 5.3 MB unpacked, and 76 of the 26,000 units allowed each minute per IP address.
+- **Data:** all 100 matches came back, and all 1,200 players had the same souls at 20:00 and 30:00 as in the single-match endpoint.
+- **Opted-out players** are documented to have an `account_id` of 0. None were in these matches.

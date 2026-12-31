@@ -1,9 +1,11 @@
 import type { z } from 'zod';
-import { apiHeroSchema, apiMatchSchema, apiPlayerSchema } from './schema.js';
-import type { ApiMatch, ApiPlayer } from './schema.js';
+import { apiHeroSchema, apiMatchPlayersSchema, apiMatchSchema, apiPlayerSchema } from './schema.js';
+import type { ApiMatch, ApiMatchPlayer, ApiPlayer } from './schema.js';
 
 const BASE_URL = 'https://api.deadlock-api.com';
 const DEFAULT_TIMEOUT_MS = 10_000;
+/** The bulk answer is about 5 MB for 100 matches. Well below the 1-minute reservation. */
+const BULK_TIMEOUT_MS = 30_000;
 const MAX_SEARCH_RESULTS = 100;
 
 export type DeadlockApiErrorCode =
@@ -119,6 +121,28 @@ export async function fetchHeroNames(options: ClientOptions = {}): Promise<Map<n
   const { response, text } = await request('/v1/assets/heroes', options);
   const { rows } = readList(response, text, apiHeroSchema, 'heroes');
   return new Map(rows.map((hero) => [hero.id, hero.name]));
+}
+
+/**
+ * Everyone's souls over time in several matches, by match ID, in one request. Matches the API
+ * does not have, or sends damaged, are left out. Never retries.
+ */
+export async function fetchMatchPlayers(
+  matchIds: number[],
+  options: ClientOptions = {},
+): Promise<Map<number, ApiMatchPlayer[]>> {
+  const params = new URLSearchParams({
+    match_ids: matchIds.join(','),
+    include_info: 'false',
+    include_player_info: 'true',
+    extra_player_columns: 'stats.time_stamp_s,stats.net_worth',
+  });
+  const { response, text } = await request(`/v1/matches/metadata?${params}`, {
+    timeoutMs: BULK_TIMEOUT_MS,
+    ...options,
+  });
+  const { rows } = readList(response, text, apiMatchPlayersSchema, 'matches');
+  return new Map(rows.map((match) => [match.match_id, match.players]));
 }
 
 /** Sends one request. Turns timeouts and connection failures into DeadlockApiError. */

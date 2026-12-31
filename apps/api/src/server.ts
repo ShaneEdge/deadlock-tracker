@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
 import { createDatabase, DatabaseUnavailableError } from './db/database.js';
 import { createGoalStore } from './db/goalStore.js';
+import { createMidGameStore } from './db/midGameStore.js';
 import { createStore } from './db/store.js';
 import { createGoals } from './goals.js';
 import { createGraphqlApp } from './graphql.js';
+import { createMidGame } from './midGame.js';
 import { createMatchSync } from './syncMatches.js';
 
 const HOST = '127.0.0.1'; // reachable from this computer only
@@ -13,7 +15,8 @@ const database = createDatabase();
 const store = createStore(database);
 const getHistory = createMatchSync(store);
 const goals = createGoals(createGoalStore(database), getHistory);
-const app = createGraphqlApp({ getHistory, profiles: store, goals });
+const getMidGame = createMidGame(createMidGameStore(database), getHistory);
+const app = createGraphqlApp({ getHistory, getMidGame, profiles: store, goals });
 
 createServer(app).listen(PORT, HOST, () => {
   console.log(`GraphQL server ready at http://localhost:${PORT}/graphql (Ctrl+C to stop)`);

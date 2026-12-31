@@ -12,6 +12,7 @@ import { MAX_ACCOUNT_ID } from './deadlock/schema.js';
 import { GoalError } from './goals.js';
 import type { GoalInput, GoalRequest, Goals, GoalStartOption, GoalView } from './goals.js';
 import { createHeroNames } from './heroNames.js';
+import type { GetMidGame } from './midGame.js';
 import { toMatchViews, toRecentAverages } from './matchHistory.js';
 import type { MatchView } from './matchHistory.js';
 import { cookieForOwner, newOwnerSecret, ownerIdOf, readOwnerSecret } from './ownerCookie.js';
@@ -46,6 +47,11 @@ const typeDefs = /* GraphQL */ `
     fails, this is the profile we saved last time.
     """
     player(accountId: ID!): Player
+    """
+    How a player's souls from 20:00 to 30:00 went together with winning. Can take up to 30
+    seconds on a first visit. Can be asked for only once per query.
+    """
+    midGame(accountId: ID!): MidGame!
     "The starting averages a goal set now would get."
     goalStart(accountId: ID!): GoalStart!
     "This browser's goal for this player, if it has one. Other browsers' goals are never shown."
@@ -209,6 +215,56 @@ const typeDefs = /* GraphQL */ `
     smallSample: Boolean!
   }
 
+  "Uses the newest 100 counted matches that reached 30 minutes, standard and ranked together."
+  type MidGame {
+    matchesChecked: Int!
+    "How many of them the Deadlock API has not answered about yet."
+    notLoaded: Int!
+    "How many of them have no usable data. They are left out."
+    withoutData: Int!
+    "Why some are not loaded. Null when all are."
+    problem: MidGameProblem
+    "How long until the Deadlock API may be asked again. 0 when it may be asked now."
+    retryAfterSeconds: Int!
+    standard: MidGameMode!
+    ranked: MidGameMode!
+  }
+
+  type MidGameMode {
+    keptUp: MidGameGroup!
+    "Earned over 10% fewer souls than the average enemy."
+    fellBehind: MidGameGroup!
+    conclusion: MidGameConclusion!
+  }
+
+  type MidGameGroup {
+    wins: Int!
+    matches: Int!
+    "From 0 to 100, not rounded. Null when there are no matches."
+    winPercent: Float
+    "This group's share of the mode's matches, from 0 to 100, not rounded."
+    sharePercent: Float
+  }
+
+  "Describes matches where the player fell behind, compared with the others. Never a cause."
+  enum MidGameConclusion {
+    NO_MATCHES
+    "Fewer than 20 matches in at least one group."
+    TOO_FEW
+    WINS_LESS_COMMON
+    NO_CLEAR_DIFFERENCE
+    WINS_MORE_COMMON
+  }
+
+  enum MidGameProblem {
+    RATE_LIMITED
+    UPSTREAM_TIMEOUT
+    UPSTREAM_UNAVAILABLE
+    UPSTREAM_BAD_DATA
+    "Another request is loading them."
+    IN_PROGRESS
+  }
+
   type Match {
     id: ID!
     heroId: Int!
@@ -314,6 +370,7 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
 /** What the resolvers need from the database. */
 export interface PlayerData {
   getHistory: (accountId: number) => Promise<SavedHistory>;
+  getMidGame: GetMidGame;
   profiles: Pick<Store, 'saveProfile' | 'loadProfile'>;
   goals: Goals;
 }
@@ -351,7 +408,7 @@ function logProfileProblem(error: unknown): null {
 }
 
 export function createGraphqlApp(
-  { getHistory, profiles, goals }: PlayerData,
+  { getHistory, getMidGame, profiles, goals }: PlayerData,
   clientOptions: ClientOptions = {},
   allowedHosts: ReadonlySet<string> = readAllowedHosts(),
 ) {
@@ -417,6 +474,10 @@ export function createGraphqlApp(
           player: (_parent: unknown, args: { accountId: string }) => {
             const accountId = parseAccountId(args.accountId);
             return lookUp(() => getPlayer(accountId, profiles, clientOptions));
+          },
+          midGame: (_parent: unknown, args: { accountId: string }) => {
+            const accountId = parseAccountId(args.accountId);
+            return lookUp(() => getMidGame(accountId));
           },
           goalStart: (_parent: unknown, args: { accountId: string }) => {
             const accountId = parseAccountId(args.accountId);

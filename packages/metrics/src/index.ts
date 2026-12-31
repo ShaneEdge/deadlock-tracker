@@ -25,3 +25,12 @@ export {
   splitAtGoalCreation,
   validateGoalTarget,
 } from './goals.js';
+export type {
+  MidGameConclusion,
+  MidGameGroup,
+  MidGameMode,
+  MidGamePlayer,
+  MidGameResult,
+  MidGameSouls,
+} from './midGame.js';
+export { fellBehind, measureMidGame, reachedMidGameEnd, summarizeMidGame } from './midGame.js';

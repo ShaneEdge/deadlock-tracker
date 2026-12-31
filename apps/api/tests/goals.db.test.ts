@@ -4,9 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createDatabase } from '../src/db/database.js';
 import type { Database } from '../src/db/database.js';
 import { createGoalStore } from '../src/db/goalStore.js';
+import { createMidGameStore } from '../src/db/midGameStore.js';
 import { createStore } from '../src/db/store.js';
 import { createGoals } from '../src/goals.js';
 import { createGraphqlApp } from '../src/graphql.js';
+import { createMidGame } from '../src/midGame.js';
 import { createMatchSync } from '../src/syncMatches.js';
 import { json, routedFetch, sampleHeroes } from './helpers.js';
 import { createTestDatabase, TEST_SERVER } from './testDatabase.js';
@@ -24,7 +26,8 @@ function createApp(db: Database) {
   const fetch = routedFetch({ heroes: json(sampleHeroes), history: json([]) });
   const getHistory = createMatchSync(store, { fetch });
   const goals = createGoals(createGoalStore(db), getHistory);
-  return { app: createGraphqlApp({ getHistory, profiles: store, goals }, { fetch }), fetch };
+  const getMidGame = createMidGame(createMidGameStore(db), getHistory, { fetch });
+  return { app: createGraphqlApp({ getHistory, getMidGame, profiles: store, goals }, { fetch }), fetch };
 }
 
 beforeAll(async () => {
@@ -37,7 +40,7 @@ let nextMatchId = 1;
 beforeEach(async () => {
   apiFetch.mockClear();
   nextMatchId = 1;
-  await test.db.query('TRUNCATE players, matches, goals');
+  await test.db.query('TRUNCATE players, matches, goals, mid_game');
   // Already up to date, so nothing here asks the Deadlock API for matches.
   await test.db.query(
     `INSERT INTO players (account_id, last_synced_at, next_sync_at)
@@ -465,8 +468,9 @@ it('adds the goals table to a database that already has matches, and keeps them'
     await old.db.query('INSERT INTO players (account_id) VALUES (1)');
     await old.db.query('INSERT INTO matches VALUES (1, 5, 1, 1, 1, 1, 1, 1, 1, 1, 0)');
     // Back to how milestone 4 left it.
-    await old.db.query('DROP TABLE goals');
-    await old.db.query('DELETE FROM schema_migrations WHERE version = 2');
+    await old.db.query('DROP TABLE goals, mid_game');
+    await old.db.query('ALTER TABLE players DROP next_mid_game_at, DROP mid_game_problem');
+    await old.db.query('DELETE FROM schema_migrations WHERE version >= 2');
     const upgraded = createDatabase(old.settings);
     expect(await upgraded.query('SELECT * FROM goals')).toEqual([]);
     expect(await upgraded.query('SELECT match_id FROM matches')).toEqual([{ match_id: '5' }]);

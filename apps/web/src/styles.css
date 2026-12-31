@@ -323,7 +323,8 @@ input {
   line-height: 1.5;
 }
 
-.win-rates summary {
+.win-rates summary,
+.mid-game summary {
   width: fit-content;
   margin: 0.375rem 0;
   padding: 0.625rem 0;
@@ -331,10 +332,66 @@ input {
   cursor: pointer;
 }
 
-.win-rates ul {
+.win-rates ul,
+.mid-game ul {
   max-width: 40rem;
   margin: 0;
   padding-left: 1.25rem;
+}
+
+/* Mid game */
+
+.mid-game {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--panel);
+}
+
+/* About the height of the finished section, so the goal form below doesn't jump far. */
+.mid-game.loading {
+  min-height: 33rem;
+}
+
+.mid-game h2:focus {
+  outline: none;
+}
+
+.mid-game h3 {
+  margin: 1.25rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.mid-game p {
+  max-width: 40rem;
+}
+
+.mid-game dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 2rem;
+  max-width: 40rem;
+  margin: 0 0 0.5rem;
+}
+
+.mid-game dt {
+  color: var(--muted);
+}
+
+.mid-game dd {
+  margin: 0;
+}
+
+.mid-game .big {
+  color: var(--accent);
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.mid-game > .muted {
+  margin-top: 1.25rem;
 }
 
 /* Goal */
@@ -635,6 +692,14 @@ button:disabled {
 }
 
 @media (max-width: 30rem) {
+  .mid-game.loading {
+    min-height: 52rem;
+  }
+
+  .mid-game dl {
+    grid-template-columns: 1fr;
+  }
+
   .player-list a {
     grid-template-columns: auto 1fr;
   }

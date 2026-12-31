@@ -146,6 +146,59 @@ export async function getMatchHistory(
   return data.matchHistory;
 }
 
+export interface MidGameGroup {
+  wins: number;
+  matches: number;
+  /** Null when there are no matches. */
+  winPercent: number | null;
+  sharePercent: number | null;
+}
+
+export interface MidGameMode {
+  keptUp: MidGameGroup;
+  fellBehind: MidGameGroup;
+  /** About the matches where the player fell behind, compared with the others. */
+  conclusion:
+    | 'NO_MATCHES'
+    | 'TOO_FEW'
+    | 'WINS_LESS_COMMON'
+    | 'NO_CLEAR_DIFFERENCE'
+    | 'WINS_MORE_COMMON';
+}
+
+export interface MidGame {
+  /** Up to 100. */
+  matchesChecked: number;
+  notLoaded: number;
+  withoutData: number;
+  /** Null when everything is loaded. */
+  problem: Exclude<UpdateProblem, 'STALE_COPY' | 'EMPTY_ANSWER'> | 'IN_PROGRESS' | null;
+  retryAfterSeconds: number;
+  standard: MidGameMode;
+  ranked: MidGameMode;
+}
+
+/** Slow on a first visit, so this is always asked for on its own. */
+export async function getMidGame(accountId: string, signal: AbortSignal): Promise<MidGame> {
+  const mode = `{
+    keptUp { wins matches winPercent sharePercent }
+    fellBehind { wins matches winPercent sharePercent }
+    conclusion
+  }`;
+  const data = await send<{ midGame: MidGame }>(
+    `query ($accountId: ID!) {
+      midGame(accountId: $accountId) {
+        matchesChecked notLoaded withoutData problem retryAfterSeconds
+        standard ${mode}
+        ranked ${mode}
+      }
+    }`,
+    { accountId },
+    signal,
+  );
+  return data.midGame;
+}
+
 export type Metric = 'SPM' | 'DEATHS_PER_10';
 
 /** The averages and dates are null when there are too few matches. */

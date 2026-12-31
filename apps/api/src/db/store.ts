@@ -33,6 +33,14 @@ export type Reservation = string;
 const MIN_WAIT_AFTER_FAILURE_S = 60;
 const MAX_WAIT_AFTER_FAILURE_S = 60 * 60;
 
+/** Seconds to wait after a failure: at least 1 minute, and as long as the API asks, up to 1 hour. */
+export function waitAfterFailure(retryAfterSeconds: number | null): number {
+  return Math.min(
+    Math.max(retryAfterSeconds ?? 0, MIN_WAIT_AFTER_FAILURE_S),
+    MAX_WAIT_AFTER_FAILURE_S,
+  );
+}
+
 /** All the SQL about players and matches. Times come from the database's clock. */
 export function createStore(db: Database) {
   return {
@@ -171,16 +179,12 @@ async function recordFailure(
   problem: SyncProblem,
   retryAfterSeconds: number | null,
 ) {
-  const wait = Math.min(
-    Math.max(retryAfterSeconds ?? 0, MIN_WAIT_AFTER_FAILURE_S),
-    MAX_WAIT_AFTER_FAILURE_S,
-  );
   // Any damaged matches we counted came from an older answer, so forget them.
   await query(
     `UPDATE players SET last_problem = $2, last_skipped_invalid = 0,
        next_sync_at = now() + make_interval(secs => $3)
      WHERE account_id = $1`,
-    [accountId, problem, wait],
+    [accountId, problem, waitAfterFailure(retryAfterSeconds)],
   );
 }
 
