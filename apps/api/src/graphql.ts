@@ -1,14 +1,18 @@
 import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
-import { DeadlockApiError, fetchMatchHistory } from './deadlock/client.js';
-import type { ClientOptions, FetchedHistory } from './deadlock/client.js';
-import { toMatchViews } from './matchHistory.js';
-import { jsonPostOnly, oneMatchHistoryPerQuery } from './requestGuards.js';
+import { avatars } from './avatars.js';
+import { DeadlockApiError, fetchMatchHistory, fetchPlayer } from './deadlock/client.js';
+import type { ClientOptions } from './deadlock/client.js';
+import { MAX_ACCOUNT_ID } from './deadlock/schema.js';
+import { createHeroNames } from './heroNames.js';
+import { toMatchViews, toRecentAverages } from './matchHistory.js';
+import type { MatchView } from './matchHistory.js';
+import { findPlayers, SearchInputError, toPlayerView } from './playerSearch.js';
+import { eachLookupOncePerQuery, jsonPostOnly } from './requestGuards.js';
 
 const DEFAULT_LIMIT = 20;
 const MIN_LIMIT = 1;
 const MAX_LIMIT = 1000;
-const MAX_ACCOUNT_ID = 4_294_967_295; // account IDs are unsigned 32-bit numbers
 
 const typeDefs = /* GraphQL */ `
   type Query {
@@ -19,6 +23,21 @@ const typeDefs = /* GraphQL */ `
       "How many matches to return, from ${MIN_LIMIT} to ${MAX_LIMIT}."
       limit: Int = ${DEFAULT_LIMIT}
     ): MatchHistory!
+    """
+    Players matching a Steam name, account ID, SteamID64 or steamcommunity.com/profiles link.
+    Names only find players with a match in the last 30 days; the others find anyone.
+    """
+    searchPlayers(query: String!): [Player!]!
+    "One player's profile. Null when the Deadlock API has no profile for them."
+    player(accountId: ID!): Player
+  }
+
+  type Player {
+    accountId: ID!
+    name: String!
+    "A path on this server. Null when the player has no usable avatar."
+    avatarUrl: String
+    matchesLast30Days: Int!
   }
 
   type MatchHistory {
@@ -29,12 +48,26 @@ const typeDefs = /* GraphQL */ `
     skippedInvalid: Int!
     "True when the Deadlock API was rate limited and sent an older stored copy."
     stale: Boolean!
+    "Uses the full history, whatever the limit."
+    recentAverages: RecentAverages!
     matches: [Match!]!
+  }
+
+  "Pooled over the newest 10 counted matches: total souls or deaths divided by total time."
+  type RecentAverages {
+    "Below 10 when the player has fewer counted matches."
+    matchesUsed: Int!
+    "Not rounded. Null when no matches count."
+    spm: Float
+    "Not rounded. Null when no matches count."
+    deathsPer10: Float
   }
 
   type Match {
     id: ID!
     heroId: Int!
+    "Null when the hero list is unavailable or does not include this hero."
+    heroName: String
     "UTC date and time."
     startedAt: String!
     durationSeconds: Int!
@@ -95,10 +128,12 @@ function parseLimit(value: number | null | undefined): number {
   return limit;
 }
 
-async function loadHistory(accountId: number, options: ClientOptions): Promise<FetchedHistory> {
+/** Runs a lookup and turns the failures we expect into errors the browser can act on. */
+async function lookUp<T>(load: () => Promise<T>): Promise<T> {
   try {
-    return await fetchMatchHistory(accountId, options);
+    return await load();
   } catch (error) {
+    if (error instanceof SearchInputError) throw badInput(error.message);
     if (!(error instanceof DeadlockApiError)) throw error; // Yoga hides unexpected errors
     throw new GraphQLError(error.message, {
       extensions: {
@@ -110,10 +145,11 @@ async function loadHistory(accountId: number, options: ClientOptions): Promise<F
 }
 
 export function createGraphqlApp(clientOptions: ClientOptions = {}) {
+  const heroNames = createHeroNames(clientOptions);
   return createYoga({
     logging: 'warn', // the default logs every request
     cors: false, // stops other sites reading answers; jsonPostOnly stops them sending queries
-    plugins: [jsonPostOnly, oneMatchHistoryPerQuery],
+    plugins: [avatars(clientOptions), jsonPostOnly, eachLookupOncePerQuery],
     schema: createSchema({
       typeDefs,
       resolvers: {
@@ -126,15 +162,27 @@ export function createGraphqlApp(clientOptions: ClientOptions = {}) {
             const accountId = parseAccountId(args.accountId);
             const limit = parseLimit(args.limit);
 
-            const history = await loadHistory(accountId, clientOptions);
+            const history = await lookUp(() => fetchMatchHistory(accountId, clientOptions));
+            const matches = toMatchViews(history.matches);
             return {
               accountId: String(accountId),
-              totalMatches: history.matches.length,
+              totalMatches: matches.length,
               skippedInvalid: history.skippedInvalid,
               stale: history.stale,
-              matches: toMatchViews(history.matches).slice(0, limit),
+              recentAverages: toRecentAverages(matches),
+              matches: matches.slice(0, limit),
             };
           },
+          searchPlayers: (_parent: unknown, args: { query: string }) =>
+            lookUp(() => findPlayers(args.query, clientOptions)),
+          player: async (_parent: unknown, args: { accountId: string }) => {
+            const accountId = parseAccountId(args.accountId);
+            const player = await lookUp(() => fetchPlayer(accountId, clientOptions));
+            return player && toPlayerView(player);
+          },
+        },
+        Match: {
+          heroName: async (match: MatchView) => (await heroNames()).get(match.heroId) ?? null,
         },
       },
     }),

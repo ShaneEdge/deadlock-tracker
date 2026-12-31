@@ -1,8 +1,10 @@
-import { apiMatchSchema } from './schema.js';
-import type { ApiMatch } from './schema.js';
+import type { z } from 'zod';
+import { apiHeroSchema, apiMatchSchema, apiPlayerSchema } from './schema.js';
+import type { ApiMatch, ApiPlayer } from './schema.js';
 
 const BASE_URL = 'https://api.deadlock-api.com';
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_SEARCH_RESULTS = 100;
 
 export type DeadlockApiErrorCode =
   | 'RATE_LIMITED'
@@ -43,16 +45,68 @@ export interface ClientOptions {
  */
 export async function fetchMatchHistory(
   accountId: number,
-  { fetch: fetchFn = fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions = {},
+  options: ClientOptions = {},
 ): Promise<FetchedHistory> {
-  const url = `${BASE_URL}/v1/players/${accountId}/match-history`;
+  const { response, text } = await request(`/v1/players/${accountId}/match-history`, options);
 
-  let response: Response;
-  let text: string;
+  if (response.status === 429) {
+    // The API documents that a 429 can still carry the stored match list.
+    const stored = parseRows(text, apiMatchSchema);
+    if (stored !== null && stored.rows.length > 0) {
+      return { matches: stored.rows, skippedInvalid: stored.skippedInvalid, stale: true };
+    }
+  }
+  const { rows, skippedInvalid } = readList(response, text, apiMatchSchema, 'matches');
+  return { matches: rows, skippedInvalid, stale: false };
+}
+
+/**
+ * Finds players by Steam name, best match first. The API leaves out anyone with no
+ * matches in the last 30 days, even with a minimum of 0; those need fetchPlayer.
+ */
+export async function searchPlayersByName(
+  name: string,
+  options: ClientOptions = {},
+): Promise<ApiPlayer[]> {
+  const params = new URLSearchParams({
+    search_query: name,
+    min_matches_played_last_30d: '0',
+    limit: String(MAX_SEARCH_RESULTS),
+  });
+  const { response, text } = await request(`/v1/players/steam-search?${params}`, options);
+  if (response.status === 404) return []; // how the API says "nobody found"
+  return readList(response, text, apiPlayerSchema, 'players').rows;
+}
+
+/** Looks up one profile by account ID, active or not. Null when the API has no profile. */
+export async function fetchPlayer(
+  accountId: number,
+  options: ClientOptions = {},
+): Promise<ApiPlayer | null> {
+  const { response, text } = await request(`/v1/players/steam?account_ids=${accountId}`, options);
+  if (response.status === 404) return null;
+  const { rows } = readList(response, text, apiPlayerSchema, 'players');
+  return rows.find((player) => player.account_id === accountId) ?? null;
+}
+
+/** Every hero, including disabled ones, because old matches can still use them. */
+export async function fetchHeroNames(options: ClientOptions = {}): Promise<Map<number, string>> {
+  const { response, text } = await request('/v1/assets/heroes', options);
+  const { rows } = readList(response, text, apiHeroSchema, 'heroes');
+  return new Map(rows.map((hero) => [hero.id, hero.name]));
+}
+
+/** Sends one request. Turns timeouts and connection failures into DeadlockApiError. */
+async function request(
+  path: string,
+  { fetch: fetchFn = fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions,
+): Promise<{ response: Response; text: string }> {
   try {
     // The signal covers reading the body too, not just waiting for the first byte.
-    response = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
-    text = await response.text();
+    const response = await fetchFn(`${BASE_URL}${path}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { response, text: await response.text() };
   } catch (cause) {
     if (cause instanceof Error && cause.name === 'TimeoutError') {
       throw new DeadlockApiError(
@@ -69,12 +123,16 @@ export async function fetchMatchHistory(
       { cause },
     );
   }
+}
 
+/** Returns the valid rows, or throws when the answer is an error or not usable at all. */
+function readList<Schema extends z.ZodType>(
+  response: Response,
+  text: string,
+  schema: Schema,
+  what: string,
+): ParsedRows<z.output<Schema>> {
   if (response.status === 429) {
-    // The API documents that a 429 can still carry the stored match list.
-    const stored = parseMatches(text);
-    if (stored !== null && stored.matches.length > 0) return { ...stored, stale: true };
-
     const wait = parseRetryAfter(response.headers.get('retry-after'));
     throw new DeadlockApiError(
       'RATE_LIMITED',
@@ -92,24 +150,33 @@ export async function fetchMatchHistory(
     );
   }
 
-  const parsed = parseMatches(text);
+  const parsed = parseRows(text, schema);
   if (parsed === null) {
     throw new DeadlockApiError(
       'UPSTREAM_BAD_DATA',
-      'The Deadlock API sent something that is not a list of matches.',
+      `The Deadlock API sent something that is not a list of ${what}.`,
     );
   }
-  if (parsed.matches.length === 0 && parsed.skippedInvalid > 0) {
+  if (parsed.rows.length === 0 && parsed.skippedInvalid > 0) {
     throw new DeadlockApiError(
       'UPSTREAM_BAD_DATA',
-      `None of the ${parsed.skippedInvalid} matches from the Deadlock API were in the expected format.`,
+      `None of the ${parsed.skippedInvalid} ${what} from the Deadlock API were in the expected format.`,
     );
   }
-  return { ...parsed, stale: false };
+  return parsed;
 }
 
-/** Returns null when the text is not a JSON list. */
-function parseMatches(text: string): Omit<FetchedHistory, 'stale'> | null {
+interface ParsedRows<Row> {
+  rows: Row[];
+  /** How many rows were dropped because they failed validation. */
+  skippedInvalid: number;
+}
+
+/** Keeps the rows that pass validation. Returns null when the text is not a JSON list. */
+function parseRows<Schema extends z.ZodType>(
+  text: string,
+  schema: Schema,
+): ParsedRows<z.output<Schema>> | null {
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -118,14 +185,14 @@ function parseMatches(text: string): Omit<FetchedHistory, 'stale'> | null {
   }
   if (!Array.isArray(body)) return null;
 
-  const matches: ApiMatch[] = [];
+  const rows: Array<z.output<Schema>> = [];
   let skippedInvalid = 0;
   for (const row of body) {
-    const result = apiMatchSchema.safeParse(row);
-    if (result.success) matches.push(result.data);
+    const result = schema.safeParse(row);
+    if (result.success) rows.push(result.data);
     else skippedInvalid += 1;
   }
-  return { matches, skippedInvalid };
+  return { rows, skippedInvalid };
 }
 
 /** Retry-After is either a number of seconds or a date. */

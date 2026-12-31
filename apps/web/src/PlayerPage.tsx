@@ -1,0 +1,123 @@
+import { Link } from 'react-router';
+import { getMatchHistory, getPlayer } from './api.js';
+import type { MatchHistory, RecentAverages } from './api.js';
+import { Avatar } from './Avatar.js';
+import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural } from './format.js';
+import { MatchList } from './MatchList.js';
+import { PageHeading } from './PageHeading.js';
+import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
+import { useRequest } from './useRequest.js';
+
+export function PlayerPage({ accountId }: { accountId: string }) {
+  const [profile] = useRequest(getPlayer, accountId);
+  const [history, retry] = useRequest(getMatchHistory, accountId);
+
+  // The profile is an extra. Without it, the page still works under the account ID.
+  const player = profile.status === 'done' ? profile.value : null;
+  const name = player?.name.trim() || `Player ${accountId}`;
+  const badLink = history.status === 'failed' && history.error.code === 'BAD_USER_INPUT';
+
+  if (badLink) {
+    return (
+      <>
+        <PageHeading title="Player not found">That player link isn&rsquo;t valid</PageHeading>
+        <p>The number in the address isn&rsquo;t a Deadlock account ID.</p>
+        <p>
+          <Link to="/">Find a player</Link>
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="player-header">
+        <Avatar url={player?.avatarUrl ?? null} name={name} />
+        <PageHeading title={name}>{name}</PageHeading>
+        <p className="player-id">ID {accountId}</p>
+        <Link to="/" className="find-another">
+          Find a player
+        </Link>
+      </div>
+      <div role="status">
+        {history.status === 'loading' && <Loading label="Loading matches..." />}
+        {history.status === 'failed' && <ErrorMessage error={history.error} onRetry={retry} />}
+        {history.status === 'done' && <Notices history={history.value} />}
+      </div>
+      {history.status === 'done' && history.value.totalMatches > 0 && (
+        <>
+          <Averages averages={history.value.recentAverages} />
+          <section aria-labelledby="matches-heading">
+            <h2 id="matches-heading">Matches</h2>
+            <p className="muted">{countText(history.value)} Times are in your local time.</p>
+            <MatchList matches={history.value.matches} />
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+function countText({ totalMatches, matches }: MatchHistory): string {
+  return totalMatches > matches.length
+    ? `The newest ${formatWhole(matches.length)} of ${formatWhole(totalMatches)} matches.`
+    : `${plural(totalMatches, 'match', 'matches')}, newest first.`;
+}
+
+function Notices({ history }: { history: MatchHistory }) {
+  const newest = history.matches[0];
+  return (
+    <>
+      {history.totalMatches === 0 && (
+        <StatusMessage title="No matches found for this player">
+          <p>
+            They may not have played Deadlock, or the Deadlock API may not have their matches.
+          </p>
+        </StatusMessage>
+      )}
+      {history.stale && newest && (
+        <StatusMessage title="These matches may be out of date">
+          <p>
+            The Deadlock API is busy and sent an older saved copy. The newest match in it is from{' '}
+            {formatDate(newest.startedAt)}.
+          </p>
+        </StatusMessage>
+      )}
+      {history.skippedInvalid > 0 && (
+        <StatusMessage title="Some matches are missing">
+          <p>
+            {plural(history.skippedInvalid, 'match was', 'matches were')} left out because the data
+            was damaged.
+          </p>
+        </StatusMessage>
+      )}
+    </>
+  );
+}
+
+function Averages({ averages }: { averages: RecentAverages }) {
+  if (averages.matchesUsed === 0) {
+    return (
+      <section className="averages" aria-labelledby="averages-heading">
+        <h2 id="averages-heading">Recent average</h2>
+        <p>No counted matches yet, so there is no average to show.</p>
+      </section>
+    );
+  }
+  return (
+    <section className="averages" aria-labelledby="averages-heading">
+      <h2 id="averages-heading">{averagesTitle(averages)}</h2>
+      <dl>
+        <div>
+          <dt>Souls per minute</dt>
+          <dd>{formatWhole(averages.spm)}</dd>
+        </div>
+        <div>
+          <dt>Deaths per 10 minutes</dt>
+          <dd>{formatOneDecimal(averages.deathsPer10)}</dd>
+        </div>
+      </dl>
+      <p className="muted">Souls per minute is based on final net worth.</p>
+    </section>
+  );
+}

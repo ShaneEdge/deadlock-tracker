@@ -14,3 +14,46 @@ export function fakeFetch(body: unknown, init: ResponseInit = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return vi.fn<typeof fetch>(async () => new Response(text, init));
 }
+
+function readFixture(name: string) {
+  return JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')) as Array<
+    Record<string, unknown>
+  >;
+}
+
+/** The shape of real answers, with every name, ID, avatar, date and friend made up. */
+export const samplePlayers = readFixture('players.sample.json');
+export const sampleHeroes = readFixture('heroes.sample.json');
+
+type Answer = () => Response | Promise<Response>;
+
+export function json(body: unknown, init: ResponseInit = {}): Answer {
+  return () => new Response(typeof body === 'string' ? body : JSON.stringify(body), init);
+}
+
+/** A stand-in for fetch that answers by address. An address not listed is an error. */
+export function routedFetch(routes: {
+  search?: Answer;
+  profile?: Answer;
+  heroes?: Answer;
+  history?: Answer;
+}) {
+  return vi.fn<typeof fetch>(async (input) => {
+    const { pathname } = new URL(String(input));
+    const answer = pathname.endsWith('/steam-search')
+      ? routes.search
+      : pathname.endsWith('/players/steam')
+        ? routes.profile
+        : pathname.endsWith('/heroes')
+          ? routes.heroes
+          : pathname.endsWith('/match-history')
+            ? routes.history
+            : undefined;
+    if (!answer) throw new Error(`Unexpected request to ${pathname}`);
+    return answer();
+  });
+}
+
+export function calledPaths(fetch: ReturnType<typeof routedFetch>): string[] {
+  return fetch.mock.calls.map(([input]) => String(input).replace('https://api.deadlock-api.com', ''));
+}

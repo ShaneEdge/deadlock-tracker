@@ -1,0 +1,323 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Match, MatchHistory, Player } from '../src/api.js';
+import { App } from '../src/App.js';
+
+const owl: Player = { accountId: '1001', name: 'Night Owl', avatarUrl: null, matchesLast30Days: 42 };
+
+const lash: Match = {
+  id: '1',
+  heroId: 31,
+  heroName: 'Lash',
+  startedAt: '2025-06-10T12:00:00.000Z',
+  durationSeconds: 2100,
+  netWorth: 42_000,
+  deaths: 7,
+  gameMode: 1,
+  mode: 'RANKED',
+  outcome: 'WIN',
+  spm: 1200,
+  deathsPer10: 2,
+  counted: true,
+  exclusionReasons: [],
+};
+
+const history = (changes: Partial<MatchHistory> = {}): MatchHistory => ({
+  totalMatches: changes.matches?.length ?? 1,
+  skippedInvalid: 0,
+  stale: false,
+  recentAverages: { matchesUsed: 10, spm: 1184.6, deathsPer10: 2.14 },
+  matches: [lash],
+  ...changes,
+});
+
+type Reply = object | Promise<object>;
+const failure = (code: string, extra = {}) => ({
+  errors: [{ message: `message for ${code}`, extensions: { code, ...extra } }],
+});
+
+/** Stands in for our server. Each handler gets the query variables. */
+function serve(handlers: {
+  search?: (query: string) => Reply;
+  player?: () => Reply;
+  history?: () => Reply;
+}) {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const { query, variables } = JSON.parse(String(init.body)) as {
+      query: string;
+      variables: { query: string };
+    };
+    const reply = query.includes('searchPlayers')
+      ? handlers.search?.(variables.query)
+      : query.includes('matchHistory')
+        ? (handlers.history?.() ?? { data: { matchHistory: history() } })
+        : (handlers.player?.() ?? { data: { player: owl } });
+    if (!reply) throw new Error('unexpected request');
+    return new Response(JSON.stringify(await reply));
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+function open(address: string) {
+  render(
+    <MemoryRouter initialEntries={[address]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+const openHistory = (value: MatchHistory) => {
+  const fetch = serve({ history: () => ({ data: { matchHistory: value } }) });
+  open('/players/1001');
+  return fetch;
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('search', () => {
+  it('works with only the keyboard and opens the chosen player', async () => {
+    serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    open('/');
+    const user = userEvent.setup();
+    await user.tab(); // site name
+    await user.tab(); // search box
+    await user.keyboard('night owl{Enter}');
+    await screen.findByText('1 player for “night owl”');
+    await user.tab(); // search button
+    await user.tab(); // first result
+    expect(document.activeElement?.textContent).toContain('42 matches in the last 30 days');
+    await user.keyboard('{Enter}');
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Night Owl' });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByText('ID 1001')).toBeTruthy();
+  });
+
+  it('runs a search straight from the address, and shows loading first', async () => {
+    serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    open('/?q=night+owl');
+    expect(screen.getByText('Searching...')).toBeTruthy();
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('night owl');
+    const link = await screen.findByRole('link', { name: /Night Owl/ });
+    expect(link.getAttribute('href')).toBe('/players/1001');
+  });
+
+  it('explains missing inactive players when nobody is found', async () => {
+    serve({ search: () => ({ data: { searchPlayers: [] } }) });
+    open('/?q=nobody');
+    expect(await screen.findByText('No players found for “nobody”')).toBeTruthy();
+    expect(screen.getByText(/no matches in the last 30 days/)).toBeTruthy();
+  });
+
+  it('asks for text instead of searching for nothing', async () => {
+    const fetch = serve({});
+    open('/');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Search' }));
+    expect(screen.getByRole('alert').textContent).toContain('Type a Steam name');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not let a slow earlier search replace a newer one', async () => {
+    let answerSlow: (value: object) => void = () => {};
+    const slow = new Promise<object>((resolve) => (answerSlow = resolve));
+    const fetch = serve({
+      search: (query) =>
+        query === 'slow' ? slow : { data: { searchPlayers: [{ ...owl, name: 'Fast Player' }] } },
+    });
+    open('/?q=slow');
+    const user = userEvent.setup();
+    await user.clear(screen.getByRole('searchbox'));
+    await user.type(screen.getByRole('searchbox'), 'fast{Enter}');
+    await screen.findByText('Fast Player');
+    answerSlow({ data: { searchPlayers: [{ ...owl, name: 'Slow Player' }] } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Fast Player')).toBeTruthy();
+    expect(screen.queryByText('Slow Player')).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('searches again when the same text is submitted again', async () => {
+    const fetch = serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    open('/?q=owl');
+    await screen.findByText('Night Owl');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows more players without another request, and moves focus to the first new one', async () => {
+    const players = Array.from({ length: 25 }, (_, i) => ({ ...owl, accountId: String(i + 1), name: `P${i + 1}` }));
+    const fetch = serve({ search: () => ({ data: { searchPlayers: players } }) });
+    open('/?q=p');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Show 5 more' }));
+    expect(document.activeElement?.textContent).toContain('P21');
+    expect(screen.queryByRole('button', { name: /Show/ })).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('errors', () => {
+  it.each([
+    ['RATE_LIMITED', { retryAfterSeconds: 30 }, 'Too many requests right now', 'Try again in 30 seconds.'],
+    ['RATE_LIMITED', {}, 'Too many requests right now', 'Wait a minute'],
+    ['UPSTREAM_TIMEOUT', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
+    ['UPSTREAM_UNAVAILABLE', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
+    ['UPSTREAM_BAD_DATA', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
+    ['INTERNAL_SERVER_ERROR', {}, 'Something went wrong in this app', 'our fault'],
+  ])('explains %s %o on both pages, and Try again works', async (code, extra, title, body) => {
+    for (const address of ['/?q=owl', '/players/1001']) {
+      let broken = true;
+      serve({
+        search: () => (broken ? failure(code, extra) : { data: { searchPlayers: [owl] } }),
+        history: () => (broken ? failure(code, extra) : { data: { matchHistory: history() } }),
+      });
+      open(address);
+      expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toContain(body);
+      broken = false;
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText(address === '/?q=owl' ? '1 player for “owl”' : 'Lash')).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it.each([
+    ['nothing answers', () => Promise.reject(new TypeError('failed'))],
+    ['the answer is not JSON', () => Promise.resolve(new Response('', { status: 500 }))],
+  ])('says our own server is off when %s', async (_name, fetch) => {
+    vi.stubGlobal('fetch', vi.fn(fetch));
+    open('/?q=owl');
+    expect(await screen.findByText("Can't reach this app's server")).toBeTruthy();
+    expect(screen.getByText('npm run dev')).toBeTruthy();
+  });
+
+  it('shows why a search was refused, without Try again', async () => {
+    serve({ search: () => failure('BAD_USER_INPUT') });
+    open('/?q=steamcommunity.com/id/x');
+    expect(await screen.findByText('message for BAD_USER_INPUT')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('explains a player link that is not valid', async () => {
+    serve({ player: () => failure('BAD_USER_INPUT'), history: () => failure('BAD_USER_INPUT') });
+    open('/players/abc');
+    expect(await screen.findByRole('heading', { name: /link isn’t valid/ })).toBeTruthy();
+  });
+
+  it('has a page for unknown addresses', () => {
+    open('/nope');
+    expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy();
+  });
+});
+
+describe('player page', () => {
+  it('opens directly from its address, which is what a refresh does', async () => {
+    serve({});
+    open('/players/1001');
+    expect(screen.getByText('Loading matches...')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Night Owl' })).toBeTruthy();
+    expect(await screen.findByText('Lash')).toBeTruthy();
+  });
+
+  it('shows all nine fields for a match, with the key stats marked as the biggest', async () => {
+    openHistory(history());
+    await screen.findByText('Lash');
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'Hero', 'Date', 'Mode', 'Result', 'Length', 'Souls', 'Souls/min', 'Deaths', 'Deaths/10 min',
+    ]);
+    const cells = screen.getAllByRole('cell');
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      'Lash',
+      expect.stringContaining('2025'),
+      'Ranked',
+      '▲ Win',
+      '35:00',
+      '42,000 souls',
+      '1,200 souls/min',
+      '7 deaths',
+      '2.0 deaths/10 min',
+    ]);
+    expect(cells.flatMap((cell, i) => (cell.classList.contains('key-stat') ? [i] : []))).toEqual([6, 8]);
+    expect(screen.queryByText('Not counted:')).toBeNull();
+  });
+
+  it("shows the server's averages above the matches, not its own", async () => {
+    openHistory(history());
+    const section = (await screen.findByRole('heading', { name: 'Last 10 counted matches' })).closest('section')!;
+    expect(within(section).getByText('1,185')).toBeTruthy();
+    expect(within(section).getByText('2.1')).toBeTruthy();
+    const table = screen.getByRole('table');
+    expect(section.compareDocumentPosition(table)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each([
+    [6, 'Based on 6 counted matches (fewer than 10 available)'],
+    [1, 'Based on 1 counted match (fewer than 10 available)'],
+  ])('says when the average uses only %i', async (matchesUsed, title) => {
+    openHistory(history({ recentAverages: { matchesUsed, spm: 1000, deathsPer10: 2 } }));
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+  });
+
+  it('says when no matches count, but still lists them', async () => {
+    openHistory(
+      history({
+        recentAverages: { matchesUsed: 0, spm: null, deathsPer10: null },
+        matches: [
+          { ...lash, gameMode: 4, mode: 'OTHER', counted: false, exclusionReasons: ['short_match', 'invalid_game_mode'] },
+        ],
+      }),
+    );
+    expect(await screen.findByText('No counted matches yet, so there is no average to show.')).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Street Brawl' })).toBeTruthy();
+    expect(screen.getByText('Not counted:').parentElement?.textContent).toBe(
+      'Not counted: Shorter than 10 minutes; Street Brawl, not standard or ranked',
+    );
+  });
+
+  it('says when there are no matches', async () => {
+    openHistory(history({ matches: [], recentAverages: { matchesUsed: 0, spm: null, deathsPer10: null } }));
+    expect(await screen.findByText('No matches found for this player')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('warns about old data and damaged matches, and still shows the rest', async () => {
+    openHistory(history({ stale: true, skippedInvalid: 2 }));
+    expect(await screen.findByText('These matches may be out of date')).toBeTruthy();
+    expect(screen.getByText(/newest match in it is from .*2025/)).toBeTruthy();
+    expect(screen.getByText(/2 matches were left out/)).toBeTruthy();
+    expect(screen.getByText('Lash')).toBeTruthy();
+  });
+
+  it('works without a profile or hero names, and shows a dash for missing stats', async () => {
+    serve({
+      player: () => failure('UPSTREAM_UNAVAILABLE'),
+      history: () => ({
+        data: { matchHistory: history({ matches: [{ ...lash, heroName: null, spm: null, deathsPer10: null }] }) },
+      }),
+    });
+    open('/players/1001');
+    expect(await screen.findByText('Hero 31')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Player 1001' })).toBeTruthy();
+    expect(screen.getAllByRole('cell').map((cell) => cell.textContent)).toEqual(
+      expect.arrayContaining(['– souls/min', '– deaths/10 min']),
+    );
+  });
+
+  it("keeps the server's order and shows more without another request", async () => {
+    const matches = Array.from({ length: 60 }, (_, i) => ({ ...lash, id: String(i), heroName: `Hero no. ${i}` }));
+    const fetch = openHistory(history({ matches, totalMatches: 1500 }));
+    expect(await screen.findByText(/The newest 60 of 1,500 matches/)).toBeTruthy();
+    const heroes = () => screen.getAllByText(/^Hero no\./).map((cell) => cell.textContent);
+    expect(heroes()).toEqual(matches.slice(0, 50).map((m) => m.heroName));
+    const calls = fetch.mock.calls.length;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show 10 more' }));
+    expect(heroes()).toHaveLength(60);
+    expect(document.activeElement?.textContent).toContain('Hero no. 50');
+    expect(fetch.mock.calls.length).toBe(calls);
+  });
+});

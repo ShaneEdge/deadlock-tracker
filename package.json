@@ -7,17 +7,25 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace packages/metrics run build && npm --workspace apps/api run build",
-    "start:api": "npm run build && npm --workspace apps/api run start",
+    "dev": "npm run build:api && concurrently --kill-others --names server,page \"npm --workspace apps/api run start\" \"npm --workspace apps/web run dev\"",
+    "build": "npm run build:api && npm --workspace apps/web run build",
+    "build:api": "npm --workspace packages/metrics run build && npm --workspace apps/api run build",
+    "start:api": "npm run build:api && npm --workspace apps/api run start",
     "test": "vitest run",
-    "typecheck": "npm --workspace packages/metrics run build && tsc -p packages/metrics/tsconfig.json && tsc -p apps/api/tsconfig.json",
+    "typecheck": "npm --workspace packages/metrics run build && tsc -p packages/metrics/tsconfig.json && tsc -p apps/api/tsconfig.json && tsc -p apps/web/tsconfig.json",
     "lint": "eslint ."
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26.6.12",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
+    "concurrently": "^10.1.0",
     "eslint": "^9.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "jsdom": "^31.3.0",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.0.0",
     "vitest": "^2.1.0"

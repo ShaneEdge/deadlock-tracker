@@ -2,7 +2,8 @@
 
 ## Commands
 ```
-npm run build     # compile packages/metrics and apps/api to dist/
+npm run dev       # start the server and the web page: http://localhost:5173
+npm run build     # compile packages/metrics, apps/api and apps/web to dist/
 npm test          # run all unit tests
 npm run typecheck # type-check all packages
 npm run lint      # lint all packages
@@ -20,9 +21,14 @@ Use `CONFIRMED_FILTER_CONFIG` from `filtering.ts`.
 **`abandoned_time_s` of 0 or null means not abandoned.** Above 0 means this player abandoned.
 
 **Tests never call the live API.** Use `apps/api/tests/fixtures`. Never commit real account
-IDs, match IDs, names or dates in fixtures.
+IDs, match IDs, names, avatars, friends or dates in fixtures.
 
 **Never send `force_refetch`** to the Deadlock API.
+
+**The browser only talks to our server**, avatars included. Every new GraphQL field that calls
+the Deadlock API must be added to `ONCE_PER_QUERY` in `requestGuards.ts`.
+
+**Averages come from the server**, using the pooled functions. The web page never averages rows.
 
 **Return raw floats** from metric functions; round only in the display layer.
 
@@ -36,7 +42,7 @@ IDs, match IDs, names or dates in fixtures.
 source (e.g. `'./formulas.js'`). This is required for Node.js ESM. Vitest resolves
 `.js` to `.ts` automatically.
 
-## Architecture (milestone 2 scope)
+## Architecture (milestone 3 scope)
 ```
 packages/metrics/src/
   formulas.ts   SPM, deaths per 10, pooled averages
@@ -45,9 +51,19 @@ packages/metrics/src/
   index.ts      re-exports everything
 apps/api/src/
   deadlock/schema.ts  runtime validation of API matches (zod)
-  deadlock/client.ts  fetches match history; timeouts, 429s, bad data
-  matchHistory.ts     turns API matches into what GraphQL returns
+  deadlock/client.ts  every Deadlock API request; timeouts, 429s, bad data
+  matchHistory.ts     turns API matches into what GraphQL returns; recent averages
+  playerSearch.ts     reads a name, account ID, SteamID64 or profile link
+  heroNames.ts        hero names, kept in memory for an hour
+  avatars.ts          serves Steam avatars from our own address
   graphql.ts          schema, input checks, error codes
-  requestGuards.ts    JSON POST only; one matchHistory per query
+  requestGuards.ts    JSON POST only; each lookup once per query
   server.ts           local HTTP server
+apps/web/src/
+  api.ts              requests to our server
+  useRequest.ts       loading, errors, retry; ignores late answers
+  format.ts           all rounding, dates and wording
+  SearchPage.tsx      /?q=name
+  PlayerPage.tsx      /players/:accountId
+  MatchList.tsx       table on wide screens, cards on phones
 ```
