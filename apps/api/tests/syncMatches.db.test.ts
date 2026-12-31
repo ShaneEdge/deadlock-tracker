@@ -12,7 +12,7 @@ beforeAll(async () => {
   store = createStore(test.db);
 });
 afterAll(() => test.drop());
-beforeEach(() => test.db.query('TRUNCATE players, matches, goals'));
+beforeEach(() => test.db.query('TRUNCATE players, matches, goals, mid_game'));
 
 const PLAYER = 1001;
 const match = (id: number, changes: Record<string, unknown> = {}) => ({

@@ -1,4 +1,4 @@
-import type { Match, Metric, Outcome, RecentAverages, WinRate, WinRates } from './api.js';
+import type { Match, Metric, MidGame, MidGameMode, Outcome, RecentAverages, WinRate, WinRates } from './api.js';
 
 // All rounding happens here. `undefined` as the language means "whatever the browser uses".
 const NO_VALUE = '–';
@@ -120,6 +120,63 @@ export function noWinRateText(mode: string, { noResult }: WinRate): string {
 export function noResultText({ standard, ranked }: WinRates): string {
   const counts = `${plural(standard.noResult, 'standard match', 'standard matches')} and ${plural(ranked.noResult, 'ranked match', 'ranked matches')}`;
   return `${counts} had no win or loss recorded, so they are left out.`;
+}
+
+/** Describes what went together. Must never say that falling behind causes losses. */
+export function midGameConclusion(mode: string, conclusion: MidGameMode['conclusion']): string {
+  switch (conclusion) {
+    case 'NO_MATCHES':
+      return `No ${mode} matches to compare yet.`;
+    case 'TOO_FEW':
+      return 'Too few matches to say. Each group needs 20.';
+    case 'WINS_LESS_COMMON':
+      return 'Wins were less common when this player fell behind here, but that can also be because the match was already going badly.';
+    case 'WINS_MORE_COMMON':
+      return 'Wins were more common when this player fell behind here, but these numbers can’t say why.';
+    case 'NO_CLEAR_DIFFERENCE':
+      return 'The win rate was not clearly different when this player fell behind here.';
+  }
+}
+
+/** Rounds one share and gives the other the rest, so they always add up to 100%. */
+export function midGameShares({ keptUp }: MidGameMode): { keptUp: string; fellBehind: string } {
+  const kept = Math.round(keptUp.sharePercent ?? 0);
+  return { keptUp: `${kept}% of matches`, fellBehind: `${100 - kept}% of matches` };
+}
+
+const MID_GAME_LIMIT = 100;
+
+export function midGameMatchesText(matchesChecked: number): string {
+  if (matchesChecked >= MID_GAME_LIMIT) {
+    return `Latest ${MID_GAME_LIMIT} counted matches that reached 30 minutes.`;
+  }
+  return `Based on ${plural(matchesChecked, 'counted match', 'counted matches')} that reached 30 minutes.`;
+}
+
+export function midGameWithoutDataText({ withoutData }: Pick<MidGame, 'withoutData'>): string {
+  return withoutData === 1
+    ? '1 of them has no mid-game data, so it is left out.'
+    : `${formatWhole(withoutData)} of them have no mid-game data, so they are left out.`;
+}
+
+const MID_GAME_PROBLEMS = {
+  RATE_LIMITED: 'the Deadlock API is busy',
+  UPSTREAM_TIMEOUT: 'the Deadlock API did not answer in time',
+  UPSTREAM_UNAVAILABLE: 'the Deadlock API isn’t working right now',
+  UPSTREAM_BAD_DATA: 'the Deadlock API sent data this app could not use',
+  EMPTY_ANSWER: 'the Deadlock API did not send them',
+};
+
+export function midGameNotLoadedText({
+  notLoaded,
+  problem,
+  retryAfterSeconds,
+}: Pick<MidGame, 'notLoaded' | 'problem' | 'retryAfterSeconds'>): string {
+  const matches = plural(notLoaded, 'match', 'matches');
+  const when = retryAfterSeconds > 0 ? `Try again in ${formatWait(retryAfterSeconds)}.` : 'Try again now.';
+  return problem === null || problem === 'IN_PROGRESS'
+    ? `${matches} ${notLoaded === 1 ? 'is' : 'are'} still being loaded. ${when}`
+    : `${matches} could not be loaded: ${MID_GAME_PROBLEMS[problem]}. ${when}`;
 }
 
 /** Rounds minutes up, so nobody is told to come back too early. */

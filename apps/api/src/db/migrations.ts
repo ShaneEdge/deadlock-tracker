@@ -48,6 +48,20 @@ const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX one_active_goal ON goals (owner_id, account_id) WHERE status = 'active';
   CREATE INDEX goals_by_owner ON goals (owner_id, account_id, created_at);`,
+  // Holds only the player's own numbers and a total for the enemies, never who they were.
+  `ALTER TABLE players ADD COLUMN next_mid_game_at timestamptz, ADD COLUMN mid_game_problem text;
+  CREATE TABLE mid_game (
+    account_id bigint NOT NULL,
+    match_id bigint NOT NULL,
+    status text NOT NULL CHECK (status IN ('ready', 'unusable', 'missing')),
+    own_souls integer,
+    enemy_souls_total integer,
+    tries integer NOT NULL,
+    next_try_at timestamptz,
+    PRIMARY KEY (account_id, match_id),
+    FOREIGN KEY (account_id, match_id) REFERENCES matches,
+    CHECK ((status = 'ready') = (own_souls IS NOT NULL AND enemy_souls_total IS NOT NULL))
+  );`,
 ];
 
 /** Any fixed number works; it only has to be the same in every copy of the server. */

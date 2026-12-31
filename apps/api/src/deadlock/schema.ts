@@ -51,4 +51,28 @@ export const apiPlayerSchema = z.object({
 
 export type ApiPlayer = z.infer<typeof apiPlayerSchema>;
 
+/**
+ * Far more than anyone can earn, but small enough that six players' souls fit in a database
+ * integer. Without it, one corrupt number would stop a whole batch from being saved.
+ */
+const souls = count.max(100_000_000);
+
+/**
+ * One match from the bulk endpoint, with only what the mid game needs. Players who opted out
+ * of tracking have an account ID of 0.
+ */
+export const apiMatchPlayersSchema = z.object({
+  match_id: z.number().int().nonnegative(),
+  players: z.array(
+    z.object({
+      account_id: z.number().int().min(0).max(MAX_ACCOUNT_ID),
+      team: z.string(),
+      stats_time_stamp_s: z.array(count),
+      stats_net_worth: z.array(souls),
+    }),
+  ),
+});
+
+export type ApiMatchPlayer = z.infer<typeof apiMatchPlayersSchema>['players'][number];
+
 export const apiHeroSchema = z.object({ id: count, name: z.string().min(1) });

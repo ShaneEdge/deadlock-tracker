@@ -1,9 +1,11 @@
 import type { z } from 'zod';
-import { apiHeroSchema, apiMatchSchema, apiPlayerSchema } from './schema.js';
-import type { ApiMatch, ApiPlayer } from './schema.js';
+import { apiHeroSchema, apiMatchPlayersSchema, apiMatchSchema, apiPlayerSchema } from './schema.js';
+import type { ApiMatch, ApiMatchPlayer, ApiPlayer } from './schema.js';
 
 const BASE_URL = 'https://api.deadlock-api.com';
 const DEFAULT_TIMEOUT_MS = 10_000;
+/** The bulk answer is about 5 MB for 100 matches. Well below the 1-minute reservation. */
+const BULK_TIMEOUT_MS = 30_000;
 const MAX_SEARCH_RESULTS = 100;
 
 export type DeadlockApiErrorCode =
@@ -121,6 +123,34 @@ export async function fetchHeroNames(options: ClientOptions = {}): Promise<Map<n
   return new Map(rows.map((hero) => [hero.id, hero.name]));
 }
 
+export interface FetchedMatchPlayers {
+  /** By match ID. Matches the API does not have, or sent damaged, are left out. */
+  found: Map<number, ApiMatchPlayer[]>;
+  damaged: number;
+}
+
+/** Everyone's souls over time in several matches, in one request. Never retries. */
+export async function fetchMatchPlayers(
+  matchIds: number[],
+  options: ClientOptions = {},
+): Promise<FetchedMatchPlayers> {
+  const params = new URLSearchParams({
+    match_ids: matchIds.join(','),
+    include_info: 'false',
+    include_player_info: 'true',
+    extra_player_columns: 'stats.time_stamp_s,stats.net_worth',
+  });
+  const { response, text } = await request(`/v1/matches/metadata?${params}`, {
+    timeoutMs: BULK_TIMEOUT_MS,
+    ...options,
+  });
+  const { rows, rejected } = readRows(response, text, apiMatchPlayersSchema, 'matches');
+  return {
+    found: new Map(rows.map((match) => [match.match_id, match.players])),
+    damaged: rejected.length,
+  };
+}
+
 /** Sends one request. Turns timeouts and connection failures into DeadlockApiError. */
 async function request(
   path: string,
@@ -150,8 +180,8 @@ async function request(
   }
 }
 
-/** Returns the valid rows, or throws when the answer is an error or not usable at all. */
-function readList<Schema extends z.ZodType>(
+/** Returns the valid rows, or throws when the answer is an error or not a list. */
+function readRows<Schema extends z.ZodType>(
   response: Response,
   text: string,
   schema: Schema,
@@ -183,6 +213,17 @@ function readList<Schema extends z.ZodType>(
       `The Deadlock API sent something that is not a list of ${what}.`,
     );
   }
+  return parsed;
+}
+
+/** Like readRows, but also throws when there are rows and none of them are valid. */
+function readList<Schema extends z.ZodType>(
+  response: Response,
+  text: string,
+  schema: Schema,
+  what: string,
+): ParsedRows<z.output<Schema>> {
+  const parsed = readRows(response, text, schema, what);
   if (parsed.rows.length === 0 && parsed.rejected.length > 0) {
     throw new DeadlockApiError(
       'UPSTREAM_BAD_DATA',

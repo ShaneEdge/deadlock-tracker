@@ -146,6 +146,65 @@ export async function getMatchHistory(
   return data.matchHistory;
 }
 
+export interface MidGameGroup {
+  wins: number;
+  matches: number;
+  /** Null when there are no matches. */
+  winPercent: number | null;
+  sharePercent: number | null;
+}
+
+export interface MidGameMode {
+  keptUp: MidGameGroup;
+  fellBehind: MidGameGroup;
+  /** About the matches where the player fell behind, compared with the others. */
+  conclusion:
+    | 'NO_MATCHES'
+    | 'TOO_FEW'
+    | 'WINS_LESS_COMMON'
+    | 'NO_CLEAR_DIFFERENCE'
+    | 'WINS_MORE_COMMON';
+}
+
+export interface MidGame {
+  /** Up to 100. */
+  matchesChecked: number;
+  notLoaded: number;
+  withoutData: number;
+  /** Null when everything is loaded. */
+  problem: Exclude<UpdateProblem, 'STALE_COPY'> | 'IN_PROGRESS' | null;
+  retryAfterSeconds: number;
+  /** Whether asking for more than the saved numbers may bring more matches. */
+  canLoadMore: boolean;
+  standard: MidGameMode;
+  ranked: MidGameMode;
+}
+
+/** Quick with `savedOnly`. Without it, this can take 30 seconds when there are new matches. */
+export async function getMidGame(
+  accountId: string,
+  savedOnly: boolean,
+  signal: AbortSignal,
+): Promise<MidGame> {
+  const mode = `{
+    keptUp { wins matches winPercent sharePercent }
+    fellBehind { wins matches winPercent sharePercent }
+    conclusion
+  }`;
+  const data = await send<{ midGame: MidGame }>(
+    `query ($accountId: ID!, $savedOnly: Boolean!) {
+      midGame(accountId: $accountId, savedOnly: $savedOnly) {
+        matchesChecked notLoaded withoutData problem retryAfterSeconds canLoadMore
+        standard ${mode}
+        ranked ${mode}
+      }
+    }`,
+    { accountId, savedOnly },
+    signal,
+  );
+  return data.midGame;
+}
+
 export type Metric = 'SPM' | 'DEATHS_PER_10';
 
 /** The averages and dates are null when there are too few matches. */

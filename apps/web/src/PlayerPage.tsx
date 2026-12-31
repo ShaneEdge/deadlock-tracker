@@ -15,6 +15,7 @@ import {
 } from './format.js';
 import { GoalSection } from './GoalSection.js';
 import { MatchList } from './MatchList.js';
+import { MidGameSection } from './MidGameSection.js';
 import { PageHeading } from './PageHeading.js';
 import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
 import { useRequest } from './useRequest.js';
@@ -64,6 +65,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
         <>
           <Averages averages={history.value.recentAverages} />
           <WinRatesSection rates={history.value.winRates} />
+          <MidGameSection key={accountId} accountId={accountId} />
           <GoalSection accountId={accountId} />
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>

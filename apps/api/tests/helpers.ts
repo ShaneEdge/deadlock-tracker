@@ -5,6 +5,7 @@ import type { ClientOptions } from '../src/deadlock/client.js';
 import type { GoalStore } from '../src/db/goalStore.js';
 import { createGoals } from '../src/goals.js';
 import { createGraphqlApp } from '../src/graphql.js';
+import type { GetMidGame } from '../src/midGame.js';
 
 const noGoals: GoalStore = {
   now: async () => new Date(),
@@ -18,7 +19,13 @@ const noGoals: GoalStore = {
  * The app without a database: every request goes to the (fake) Deadlock API and nothing is
  * saved. For tests about everything except saving; those are in the *.db.test.ts files.
  */
-export function createTestApp(clientOptions: ClientOptions, allowedHosts?: ReadonlySet<string>) {
+export function createTestApp(
+  clientOptions: ClientOptions,
+  allowedHosts?: ReadonlySet<string>,
+  getMidGame: GetMidGame = async () => {
+    throw new Error('This test does not expect a mid game');
+  },
+) {
   return createGraphqlApp(
     {
       getHistory: async (accountId) => {
@@ -33,6 +40,7 @@ export function createTestApp(clientOptions: ClientOptions, allowedHosts?: Reado
           problem: stale ? 'STALE_COPY' : null,
         };
       },
+      getMidGame,
       profiles: { saveProfile: async () => {}, loadProfile: async () => null },
       goals: createGoals(noGoals, (accountId) => fetchMatchHistory(accountId, clientOptions)),
     },
@@ -77,6 +85,7 @@ export function routedFetch(routes: {
   profile?: Answer;
   heroes?: Answer;
   history?: Answer;
+  midGame?: Answer;
 }) {
   return vi.fn<typeof fetch>(async (input) => {
     const { pathname } = new URL(String(input));
@@ -88,7 +97,9 @@ export function routedFetch(routes: {
           ? routes.heroes
           : pathname.endsWith('/match-history')
             ? routes.history
-            : undefined;
+            : pathname.endsWith('/matches/metadata')
+              ? routes.midGame
+              : undefined;
     if (!answer) throw new Error(`Unexpected request to ${pathname}`);
     return answer();
   });

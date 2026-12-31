@@ -30,7 +30,8 @@ IDs, match IDs, names, avatars, friends or dates in fixtures.
 never read `.env` or touch the development database.
 
 **Never delete saved matches, and never contact the Deadlock API for matches without a
-reservation** (`store.ts:reserveSync`). The timing rule is in SPEC.md.
+reservation** (`store.ts:reserveSync`, or `midGameStore.ts:reserve` for the mid game). The timing
+rules are in SPEC.md. Never ask again for a mid game match that was already answered.
 
 **Never edit a released migration** in `migrations.ts`; add a new one to the end.
 
@@ -46,6 +47,9 @@ the Deadlock API must be added to `ONCE_PER_QUERY` in `requestGuards.ts`.
 owner. Never return or log the cookie or `owner_id`, never save a goal without the cookie, and never
 change a saved `baseline`.
 
+**The mid game section describes, it never promises.** Don't say that more souls cause wins, never
+add standard and ranked together, and say "this player", never "you".
+
 **Averages come from the server**, using the pooled functions. The web page never averages rows.
 
 **Return raw floats** from metric functions; round only in the display layer.
@@ -60,12 +64,13 @@ change a saved `baseline`.
 source (e.g. `'./formulas.js'`). This is required for Node.js ESM. Vitest resolves
 `.js` to `.ts` automatically.
 
-## Architecture (milestone 5 scope)
+## Architecture (milestone 6 scope)
 ```
 packages/metrics/src/
   formulas.ts   SPM, deaths per 10, pooled averages
   filtering.ts  which matches count and why (FilterConfig, RawMatch)
   goals.ts      baseline, progress, when a goal was met
+  midGame.ts    souls from 20 to 30 minutes, and how they go together with winning
   winRates.ts   standard and ranked win rates; keeps short and abandoned matches
   index.ts      re-exports everything
 apps/api/src/
@@ -75,9 +80,11 @@ apps/api/src/
   db/migrations.ts    creates and changes the tables
   db/store.ts         all SQL for players and matches
   db/goalStore.ts     all SQL for goals
+  db/midGameStore.ts  all SQL for the mid game, with its own reservation
   goals.ts            starting averages; sets, checks and ends goals
   ownerCookie.ts      the cookie that goals belong to
   syncMatches.ts      updates a player if allowed, then gives the saved matches
+  midGame.ts          fetches matches with no answer yet, then gives the mid game
   matchHistory.ts     turns saved matches into what GraphQL returns; recent averages
   playerSearch.ts     reads a name, account ID, SteamID64 or profile link
   heroNames.ts        hero names, kept in memory for an hour
@@ -92,6 +99,7 @@ apps/web/src/
   format.ts           all rounding, dates and wording
   SearchPage.tsx      /?q=name
   PlayerPage.tsx      /players/:accountId
+  MidGameSection.tsx  the mid game; loads on its own and fails on its own
   GoalSection.tsx     the goal and its progress; ending it
   GoalForm.tsx        setting a goal, and checking the cookie was kept
   MatchList.tsx       table on wide screens, cards on phones

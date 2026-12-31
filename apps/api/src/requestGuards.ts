@@ -50,6 +50,7 @@ const ONCE_PER_QUERY = [
   'matchHistory',
   'searchPlayers',
   'player',
+  'midGame',
   'goalStart',
   'goal',
   'setGoal',

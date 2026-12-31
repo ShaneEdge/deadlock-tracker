@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Goal, GoalStart, Match, MatchHistory, Player, PlayerSearch, WinRate } from '../src/api.js';
+import type { Goal, GoalStart, Match, MatchHistory, MidGame, MidGameMode, Player, PlayerSearch, WinRate } from '../src/api.js';
 import { App } from '../src/App.js';
 import { formatDate, parseTarget } from '../src/format.js';
 
@@ -91,6 +91,32 @@ const goal = (changes: Partial<Goal> = {}): Goal => ({
   ...changes,
 });
 
+const midGameMode = (
+  [keptWins, kept]: [number, number],
+  [behindWins, behind]: [number, number],
+  conclusion: MidGameMode['conclusion'],
+): MidGameMode => {
+  const group = (wins: number, matches: number) => ({
+    wins,
+    matches,
+    winPercent: matches === 0 ? null : (wins * 100) / matches,
+    sharePercent: kept + behind === 0 ? null : (matches * 100) / (kept + behind),
+  });
+  return { keptUp: group(keptWins, kept), fellBehind: group(behindWins, behind), conclusion };
+};
+const noMidGame = midGameMode([0, 0], [0, 0], 'NO_MATCHES');
+const midGame = (changes: Partial<MidGame> = {}): MidGame => ({
+  matchesChecked: 100,
+  notLoaded: 0,
+  withoutData: 0,
+  problem: null,
+  retryAfterSeconds: 0,
+  canLoadMore: false,
+  standard: midGameMode([33, 55], [7, 30], 'WINS_LESS_COMMON'),
+  ranked: midGameMode([5, 12], [1, 3], 'TOO_FEW'),
+  ...changes,
+});
+
 type Reply = object | Promise<object>;
 const failure = (code: string, extra = {}) => ({
   errors: [{ message: `message for ${code}`, extensions: { code, ...extra } }],
@@ -102,6 +128,7 @@ function serve(handlers: {
   player?: () => Reply;
   history?: () => Reply;
   goal?: () => Reply;
+  midGame?: (variables: { savedOnly?: boolean }) => Reply;
   start?: () => Reply;
   owner?: () => Reply;
   setGoal?: (variables: Record<string, unknown>) => Reply;
@@ -110,9 +137,11 @@ function serve(handlers: {
   const fetch = vi.fn(async (_url: string, init: RequestInit) => {
     const { query, variables } = JSON.parse(String(init.body)) as {
       query: string;
-      variables: { query: string };
+      variables: { query: string; savedOnly?: boolean };
     };
-    const reply = query.includes('startOwner')
+    const reply = query.includes('midGame(')
+      ? (handlers.midGame?.(variables) ?? { data: { midGame: midGame() } })
+      : query.includes('startOwner')
       ? (handlers.owner?.() ?? { data: { startOwner: true } })
       : query.includes('setGoal(')
         ? handlers.setGoal?.(variables)
@@ -152,6 +181,9 @@ const openHistory = (value: MatchHistory) => {
   open('/players/1001');
   return fetch;
 };
+
+/** The page's own messages. The mid game has a separate status further down. */
+const pageStatus = () => screen.getAllByRole('status')[0]!;
 
 const openGoal = async (value: Goal) => {
   serve({ goal: () => ({ data: { goal: value } }) });
@@ -301,7 +333,7 @@ describe('errors', () => {
       });
       open(address);
       expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
-      expect(screen.getByRole('status').textContent).toContain(body);
+      expect(pageStatus().textContent).toContain(body);
       broken = false;
       await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
       expect(await screen.findByText(address === '/?q=owl' ? '1 player for “owl”' : 'Lash')).toBeTruthy();
@@ -437,7 +469,7 @@ describe('player page', () => {
   ])('says when the matches were last updated (%s), with no warnings', async (lastUpdatedAt, text) => {
     openHistory(history({ lastUpdatedAt }));
     expect(await screen.findByText(text)).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(pageStatus().textContent).toBe('');
   });
 
   it.each([
@@ -450,7 +482,7 @@ describe('player page', () => {
   ] as const)('shows saved matches and the next check after %s', async (updateProblem, reason) => {
     openHistory(history({ updateProblem }));
     expect(await screen.findByText('These matches may be out of date')).toBeTruthy();
-    const notice = screen.getByRole('status').textContent;
+    const notice = pageStatus().textContent;
     expect(notice).toContain(reason);
     expect(notice).toMatch(/Reload after .*2025.* to check again\./);
     expect(screen.getByText('Lash')).toBeTruthy();
@@ -465,13 +497,13 @@ describe('player page', () => {
   ])('never says to reload too early: %s becomes %s', async (nextUpdateAt, shown) => {
     openHistory(history({ updateProblem: 'UPSTREAM_TIMEOUT', nextUpdateAt }));
     await screen.findByText('These matches may be out of date');
-    expect(screen.getByRole('status').textContent).toContain(`Reload after ${formatDate(shown)} to`);
+    expect(pageStatus().textContent).toContain(`Reload after ${formatDate(shown)} to`);
   });
 
   it('shows one consistent notice when there are no matches and the latest check failed', async () => {
     openHistory(history({ matches: [], updateProblem: 'UPSTREAM_TIMEOUT' }));
     await screen.findByText('No matches found for this player');
-    const notice = screen.getByRole('status');
+    const notice = pageStatus();
     expect(notice.textContent).not.toMatch(/saved matches|out of date/);
     expect(notice.textContent).toMatch(/The latest check failed: .*did not answer in time/);
     expect(notice.textContent).toMatch(/Last successful check: .*2025/);
@@ -486,7 +518,7 @@ describe('player page', () => {
     openHistory(history({ missingFromLastUpdate }));
     const note = await screen.findByText(new RegExp(text));
     expect(note.className).toBe('muted');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(pageStatus().textContent).toBe('');
   });
 
   it('works without a profile or hero names, and shows a dash for missing stats', async () => {
@@ -555,6 +587,135 @@ describe('win rates', () => {
       'The game usually records matches the player left early without a win or loss, so they’re usually left out.',
       '53 standard matches and 1 ranked match had no win or loss recorded, so they are left out.',
     ]);
+  });
+});
+
+describe('mid game', () => {
+  const HEADING = 'Mid game, 20 to 30 minutes';
+  const section = async () =>
+    (await screen.findByRole('heading', { name: HEADING })).closest('section')!;
+  const openMidGame = async (value: MidGame) => {
+    serve({ midGame: () => ({ data: { midGame: value } }) });
+    open('/players/1001');
+    const found = await section();
+    await waitFor(() => expect(found.textContent).not.toContain('Loading'));
+    return found;
+  };
+  const modes = (found: HTMLElement) =>
+    [...found.querySelectorAll('dl > div')].map((div) =>
+      [...div.children].map((child) => child.textContent),
+    );
+
+  it('shows both groups for each mode, with shares that add up', async () => {
+    const found = await openMidGame(midGame());
+    expect(modes(found)).toEqual([
+      ['Kept up', '60% wins', '33 wins in 55 matches', '65% of matches'],
+      ['Fell more than 10% behind', '23% wins', '7 wins in 30 matches', '35% of matches'],
+      ['Kept up', '5 wins in 12 matches'],
+      ['Fell more than 10% behind', '1 win in 3 matches'],
+    ]);
+    expect(within(found).getByText('Wins were less common when this player fell behind here, but that can also be because the match was already going badly.')).toBeTruthy();
+    expect(within(found).getByText('Too few matches to say. Each group needs 20.')).toBeTruthy();
+    expect(within(found).getByText('Latest 100 counted matches that reached 30 minutes.')).toBeTruthy();
+    expect(within(found).queryByRole('button')).toBeNull();
+  });
+
+  it.each<[string, Partial<MidGame>, string]>([
+    ['no clear difference', { standard: midGameMode([12, 20], [10, 20], 'NO_CLEAR_DIFFERENCE') }, 'The win rate was not clearly different when this player fell behind here.'],
+    ['more wins when behind', { standard: midGameMode([4, 20], [16, 20], 'WINS_MORE_COMMON') }, 'Wins were more common when this player fell behind here, but these numbers can’t say why.'],
+    ['a mode without matches', { ranked: noMidGame }, 'No ranked matches to compare yet.'],
+    ['nothing long enough', { matchesChecked: 0, standard: noMidGame, ranked: noMidGame }, 'No counted matches have reached 30 minutes yet.'],
+    ['missing data', { withoutData: 4 }, '4 of them have no mid-game data, so they are left out.'],
+    ['rate limited', { notLoaded: 12, problem: 'RATE_LIMITED', retryAfterSeconds: 100 }, '12 matches could not be loaded: the Deadlock API is busy. Try again in 2 minutes.'],
+    ['a timeout', { notLoaded: 1, problem: 'UPSTREAM_TIMEOUT', retryAfterSeconds: 60 }, '1 match could not be loaded: the Deadlock API did not answer in time. Try again in 1 minute.'],
+    ['an outage', { notLoaded: 2, problem: 'UPSTREAM_UNAVAILABLE', retryAfterSeconds: 0 }, 'the Deadlock API isn’t working right now. Try again now.'],
+    ['bad data', { notLoaded: 2, problem: 'UPSTREAM_BAD_DATA', retryAfterSeconds: 60 }, 'the Deadlock API sent data this app could not use.'],
+    ['an empty answer', { notLoaded: 9, problem: 'EMPTY_ANSWER', retryAfterSeconds: 3600 }, '9 matches could not be loaded: the Deadlock API did not send them. Try again in 60 minutes.'],
+    ['another request loading them', { notLoaded: 100, problem: 'IN_PROGRESS', retryAfterSeconds: 40, standard: noMidGame, ranked: noMidGame }, '100 matches are still being loaded. Try again in 40 seconds.'],
+  ])('explains %s, without talking to the reader as the player', async (_name, changes, text) => {
+    const found = await openMidGame(midGame(changes));
+    expect(found.textContent).toContain(text);
+    expect(found.textContent).not.toMatch(/\byou(r|rs|’re|’ve)?\b/i);
+    expect(found.textContent).not.toContain('–%');
+  });
+
+  it('shows no numbers when nothing is saved and loading failed', async () => {
+    const found = await openMidGame(
+      midGame({ notLoaded: 100, problem: 'RATE_LIMITED', standard: noMidGame, ranked: noMidGame }),
+    );
+    expect(found.querySelector('dl')).toBeNull();
+    expect(found.textContent).not.toContain('to compare yet');
+  });
+
+  it('never holds up the matches or the goal', async () => {
+    serve({ midGame: () => new Promise(() => {}) });
+    open('/players/1001');
+    expect(await screen.findByRole('heading', { name: 'Matches' })).toBeTruthy();
+    expect(await screen.findByLabelText(/hero/i)).toBeTruthy();
+    const loading = screen.getByText(/^Loading mid game/);
+    expect(loading.closest('[role="status"]')).toBeTruthy();
+  });
+
+  it('fails alone, and Try again works by keyboard and moves focus to the heading', async () => {
+    let calls = 0;
+    serve({
+      midGame: () =>
+        ++calls === 1 ? failure('DATABASE_UNAVAILABLE') : { data: { midGame: midGame() } },
+    });
+    open('/players/1001');
+    const found = await section();
+    const message = await within(found).findByText('The mid game could not be loaded.');
+    expect(message.closest('[role="status"]')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Matches' })).toBeTruthy();
+
+    within(found).getByRole('button', { name: 'Try again' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(document.activeElement?.textContent).toBe(HEADING);
+    expect(await within(found).findByText('60% wins')).toBeTruthy();
+  });
+
+  it('shows saved numbers at once while newer matches load', async () => {
+    let finish: (reply: object) => void = () => {};
+    serve({
+      midGame: ({ savedOnly }) =>
+        savedOnly
+          ? { data: { midGame: midGame({ notLoaded: 1, problem: 'IN_PROGRESS', canLoadMore: true }) } }
+          : new Promise<object>((resolve) => (finish = resolve)),
+    });
+    open('/players/1001');
+    const found = await section();
+    expect(await within(found).findByText('60% wins')).toBeTruthy();
+    expect(within(found).getByText('Loading 1 more match...')).toBeTruthy();
+    expect(within(found).queryByRole('button')).toBeNull();
+    finish({ data: { midGame: midGame({ standard: midGameMode([40, 50], [7, 30], 'WINS_LESS_COMMON') }) } });
+    expect(await within(found).findByText('80% wins')).toBeTruthy();
+    expect(found.textContent).not.toContain('Loading');
+  });
+
+  it('keeps the numbers on screen during Try again, and when it fails', async () => {
+    const partly = { data: { midGame: midGame({ notLoaded: 12, problem: 'RATE_LIMITED', canLoadMore: true }) } };
+    let retried = false;
+    let fail: (reply: object) => void = () => {};
+    serve({
+      midGame: () => (retried ? new Promise<object>((resolve) => (fail = resolve)) : partly),
+    });
+    open('/players/1001');
+    const found = await section();
+    const button = await within(found).findByRole('button', { name: 'Try again' });
+    retried = true;
+    await userEvent.click(button);
+    expect(within(found).getByText('60% wins')).toBeTruthy();
+    fail(failure('DATABASE_UNAVAILABLE'));
+    expect(await within(found).findByText('The newest matches could not be loaded.')).toBeTruthy();
+    expect(within(found).getByText('60% wins')).toBeTruthy();
+    expect(within(found).getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('keeps the explanation behind a native control', async () => {
+    const found = await openMidGame(midGame());
+    const details = within(found).getByText('How this is counted').closest('details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain('not what caused a win or loss');
   });
 });
 
