@@ -1,0 +1,37 @@
+# Checks every pull request, and main after every change to it.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Enough to download the code, and nothing else.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request stops the older run.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      # Tests use made-up answers. If one ever tried the real API, it would reach nothing.
+      - name: Block the live Deadlock API
+        run: echo "127.0.0.1 api.deadlock-api.com" | sudo tee -a /etc/hosts
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      # Starts the throwaway Postgres from compose.test.yaml first. It needs no password.
+      - run: npm test
