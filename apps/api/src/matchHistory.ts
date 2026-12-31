@@ -3,6 +3,8 @@ import {
   calcSpm,
   classifyMatch,
   CONFIRMED_FILTER_CONFIG,
+  pooledDeathsPer10,
+  pooledSpm,
 } from '@deadlock-tracker/metrics';
 import type { ExclusionReason } from '@deadlock-tracker/metrics';
 import type { ApiMatch } from './deadlock/schema.js';
@@ -74,4 +76,26 @@ function toMatchView(match: ApiMatch): MatchView {
 /** Newest first, whatever order the API used. */
 export function toMatchViews(matches: ReadonlyArray<ApiMatch>): MatchView[] {
   return [...matches].sort((a, b) => b.start_time - a.start_time).map(toMatchView);
+}
+
+const RECENT_MATCHES = 10;
+
+export interface RecentAverages {
+  matchesUsed: number;
+  spm: number | null;
+  deathsPer10: number | null;
+}
+
+/**
+ * Pooled stats over the newest counted matches. Expects the full history, newest first.
+ * Pooling divides total souls by total minutes, so it is not the average of the rows.
+ */
+export function toRecentAverages(newestFirst: ReadonlyArray<MatchView>): RecentAverages {
+  const recent = newestFirst.filter((match) => match.counted).slice(0, RECENT_MATCHES);
+  if (recent.length === 0) return { matchesUsed: 0, spm: null, deathsPer10: null };
+  return {
+    matchesUsed: recent.length,
+    spm: pooledSpm(recent),
+    deathsPer10: pooledDeathsPer10(recent),
+  };
 }

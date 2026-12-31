@@ -83,11 +83,12 @@ Base URL: `https://api.deadlock-api.com` (community-run, not endorsed by Valve)
 | --- | --- |
 | Find a player | `GET /v1/players/steam-search?search_query=...` |
 | Match history | `GET /v1/players/{account_id}/match-history` |
+| Look up a player by ID | `GET /v1/players/steam?account_ids=...` |
 | Hero names | `GET /v1/assets/heroes` |
 
 - `account_id` is a SteamID3 number, not the longer SteamID64.
 - Do not use `force_refetch`. It is limited to 1 request per hour per IP.
-- Search defaults to players with at least 5 matches in the last 30 days. Lower `min_matches_played_last_30d` so inactive players can be found.
+- Search defaults to players with at least 5 matches in the last 30 days. Lower `min_matches_played_last_30d` to include less active players. Name search still leaves out anyone with no matches in the last 30 days, so search also accepts an account ID, SteamID64 or `steamcommunity.com/profiles/` link.
 - Match history can return 429. The API documents that a 429 may still contain its stored matches: use them and mark them stale. Otherwise show our saved matches and when they were last updated (from milestone 4).
 - `start_time` is in Unix seconds.
 - An unknown player returns an empty list, not an error.
@@ -151,3 +152,12 @@ Still unconfirmed:
 
 - Whether older history is complete. Only recent matches were compared with the game.
 - Matches before about March 2025 had `player_match_outcome` 0 on this account, so they do not count.
+
+## Confirmed in milestone 3
+
+Checked on 2026-12-30 against the live API.
+
+- **Name search and inactive players:** a minimum of 0 gave the same results as 1. Of 12 players with no matches in the last 30 days, none were found by name and all 12 were found by account ID.
+- **No results:** name search answers HTTP 404. This is an empty result, not an outage.
+- **Personal data:** search results include real names, countries and friend lists. The server drops them.
+- **Heroes:** the list has 65 entries, including disabled heroes, and is about 1.2 MB.

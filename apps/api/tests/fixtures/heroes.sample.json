@@ -1,0 +1,5 @@
+[
+  { "id": 1, "class_name": "hero_inferno", "name": "Infernus", "player_selectable": true, "disabled": false },
+  { "id": 21, "class_name": "hero_kali", "name": "Kali", "player_selectable": false, "disabled": true },
+  { "id": 31, "class_name": "hero_lash", "name": "Lash", "player_selectable": true, "disabled": false }
+]

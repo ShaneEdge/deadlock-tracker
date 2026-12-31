@@ -34,3 +34,21 @@ export const apiMatchSchema = z.object({
 });
 
 export type ApiMatch = z.infer<typeof apiMatchSchema>;
+
+export const MAX_ACCOUNT_ID = 4_294_967_295; // account IDs are unsigned 32-bit numbers
+
+/**
+ * The parts of a Steam profile we use. The API also sends real names, countries and
+ * friend lists; leaving them out here means they never go any further.
+ */
+export const apiPlayerSchema = z.object({
+  account_id: z.number().int().min(1).max(MAX_ACCOUNT_ID),
+  personaname: z.string(),
+  // Extras: a player is still worth showing without them.
+  avatarmedium: z.string().nullable().catch(null),
+  matches_played_last_30d: count.nullable().catch(null),
+});
+
+export type ApiPlayer = z.infer<typeof apiPlayerSchema>;
+
+export const apiHeroSchema = z.object({ id: count, name: z.string().min(1) });

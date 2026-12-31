@@ -1,0 +1,30 @@
+[
+  {
+    "account_id": 1001,
+    "personaname": "Night Owl",
+    "profileurl": "https://steamcommunity.com/profiles/76561197960266729/",
+    "avatar": "https://avatars.steamstatic.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
+    "avatarmedium": "https://avatars.steamstatic.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_medium.jpg",
+    "avatarfull": "https://avatars.steamstatic.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_full.jpg",
+    "realname": "PRIVATE-REAL-NAME",
+    "countrycode": "ZZ",
+    "last_updated": "2026-01-01T00:00:00Z",
+    "friends": [{ "account_id": 7777777, "friend_since": "2020-01-01T00:00:00Z" }],
+    "matches_played_last_30d": 42,
+    "last_team_avg_badge": 71
+  },
+  {
+    "account_id": 1002,
+    "personaname": "night owl",
+    "profileurl": "https://steamcommunity.com/id/example/",
+    "avatar": "https://avatars.steamstatic.com/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpg",
+    "avatarmedium": "https://avatars.steamstatic.com/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_medium.jpg",
+    "avatarfull": "https://avatars.steamstatic.com/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_full.jpg",
+    "realname": null,
+    "countrycode": null,
+    "last_updated": "2026-01-01T00:00:00Z",
+    "friends": [],
+    "matches_played_last_30d": 0,
+    "last_team_avg_badge": null
+  }
+]

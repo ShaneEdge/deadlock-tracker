@@ -31,32 +31,36 @@ function refuse(message: string, status: number, headers: Record<string, string>
   });
 }
 
+/** Each of these fields calls the Deadlock API every time it appears in a query. */
+const ONCE_PER_QUERY = ['matchHistory', 'searchPlayers', 'player'];
+
 /**
- * Each matchHistory field makes one Deadlock API call, and aliases let a single query
- * repeat it hundreds of times. Checked before the query runs, so no calls are made.
+ * Aliases let a single query repeat a field hundreds of times, and each repeat would call
+ * the Deadlock API. Checked before the query runs, so no calls are made.
  */
-export const oneMatchHistoryPerQuery: Plugin = {
+export const eachLookupOncePerQuery: Plugin = {
   onValidate({ addValidationRule }) {
-    addValidationRule(oneMatchHistoryRule);
+    addValidationRule(eachLookupOnceRule);
   },
 };
 
-function oneMatchHistoryRule(context: ValidationContext): ASTVisitor {
+function eachLookupOnceRule(context: ValidationContext): ASTVisitor {
   return {
     OperationDefinition(operation) {
       // Include fragments, or repeats could hide inside them.
       const parts = [operation, ...context.getRecursivelyReferencedFragments(operation)];
-      let count = 0;
+      const counts = new Map<string, number>();
       for (const part of parts) {
         visit(part, {
           Field(field) {
-            if (field.name.value === 'matchHistory') count += 1;
+            counts.set(field.name.value, (counts.get(field.name.value) ?? 0) + 1);
           },
         });
       }
-      if (count > 1) {
+      for (const name of ONCE_PER_QUERY) {
+        if ((counts.get(name) ?? 0) <= 1) continue;
         context.reportError(
-          new GraphQLError('Ask for matchHistory only once per query.', {
+          new GraphQLError(`Ask for ${name} only once per query.`, {
             nodes: operation,
             extensions: { code: 'BAD_USER_INPUT' },
           }),
