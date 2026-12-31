@@ -1,8 +1,18 @@
 import { Link } from 'react-router';
 import { getMatchHistory, getPlayer } from './api.js';
-import type { MatchHistory, RecentAverages, UpdateProblem } from './api.js';
+import type { MatchHistory, RecentAverages, UpdateProblem, WinRate, WinRates } from './api.js';
 import { Avatar } from './Avatar.js';
-import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural, roundUpToMinute } from './format.js';
+import {
+  averagesTitle,
+  formatDate,
+  formatOneDecimal,
+  formatWhole,
+  noResultText,
+  noWinRateText,
+  plural,
+  roundUpToMinute,
+  winLossText,
+} from './format.js';
 import { GoalSection } from './GoalSection.js';
 import { MatchList } from './MatchList.js';
 import { PageHeading } from './PageHeading.js';
@@ -53,6 +63,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
       {history.status === 'done' && history.value.totalMatches > 0 && (
         <>
           <Averages averages={history.value.recentAverages} />
+          <WinRatesSection rates={history.value.winRates} />
           <GoalSection accountId={accountId} />
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>
@@ -157,5 +168,47 @@ function Averages({ averages }: { averages: RecentAverages }) {
       </dl>
       <p className="muted">Souls per minute is based on final net worth.</p>
     </section>
+  );
+}
+
+function WinRatesSection({ rates }: { rates: WinRates }) {
+  return (
+    <section className="averages win-rates" aria-labelledby="win-rates-heading">
+      <h2 id="win-rates-heading">Win rates</h2>
+      <dl>
+        <ModeWinRate mode="Standard" rate={rates.standard} />
+        <ModeWinRate mode="Ranked" rate={rates.ranked} />
+      </dl>
+      <p className="muted">All saved matches with a recorded win or loss.</p>
+      <details>
+        <summary>How this is counted</summary>
+        <ul>
+          <li>Short matches count.</li>
+          <li>Street Brawl and other modes don&rsquo;t count.</li>
+          <li>
+            The game usually records matches the player left early without a win or loss, so
+            they&rsquo;re usually left out.
+          </li>
+          <li>{noResultText(rates)}</li>
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+function ModeWinRate({ mode, rate }: { mode: string; rate: WinRate }) {
+  return (
+    <div>
+      <dt>{mode}</dt>
+      {rate.winPercent === null ? (
+        <dd className="note">{noWinRateText(mode.toLowerCase(), rate)}</dd>
+      ) : (
+        <>
+          <dd>{formatOneDecimal(rate.winPercent)}%</dd>
+          <dd className="note">{winLossText(rate)}</dd>
+          {rate.smallSample && <dd className="note">Small sample: fewer than 20 results</dd>}
+        </>
+      )}
+    </div>
   );
 }

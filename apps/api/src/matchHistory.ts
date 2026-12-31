@@ -5,11 +5,10 @@ import {
   CONFIRMED_FILTER_CONFIG,
   pooledDeathsPer10,
   pooledSpm,
+  toMode,
 } from '@deadlock-tracker/metrics';
-import type { ExclusionReason } from '@deadlock-tracker/metrics';
+import type { ExclusionReason, Mode } from '@deadlock-tracker/metrics';
 import type { ApiMatch } from './deadlock/schema.js';
-
-export type Mode = 'STANDARD' | 'RANKED' | 'OTHER';
 
 /** Names from Valve's EPlayerMatchOutcome. */
 const OUTCOMES = {
@@ -37,13 +36,6 @@ export interface MatchView {
   deathsPer10: number | null;
   counted: boolean;
   exclusionReasons: ExclusionReason[];
-}
-
-export function toMode(gameMode: number, matchMode: number): Mode {
-  if (gameMode !== 1) return 'OTHER';
-  if (matchMode === 1) return 'STANDARD';
-  if (matchMode === 4) return 'RANKED';
-  return 'OTHER';
 }
 
 /** 0 (Valve's "invalid") and any number we do not recognise become UNKNOWN. */

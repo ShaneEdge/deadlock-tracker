@@ -42,6 +42,16 @@ export const CONFIRMED_FILTER_CONFIG: FilterConfig = {
   validMatchModes: new Set([1, 4]),
 };
 
+export type Mode = 'STANDARD' | 'RANKED' | 'OTHER';
+
+/** Needs both fields: Street Brawl shares match_mode 1 with standard. */
+export function toMode(gameMode: number, matchMode: number): Mode {
+  if (gameMode !== 1) return 'OTHER';
+  if (matchMode === 1) return 'STANDARD';
+  if (matchMode === 4) return 'RANKED';
+  return 'OTHER';
+}
+
 export interface CountedMatch {
   match: RawMatch;
   counted: true;

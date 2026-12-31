@@ -1,3 +1,4 @@
+import { computeWinRates } from '@deadlock-tracker/metrics';
 import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import type { Plugin, YogaInitialContext } from 'graphql-yoga';
@@ -176,6 +177,8 @@ const typeDefs = /* GraphQL */ `
     updateProblem: UpdateProblem
     "Uses the full history, whatever the limit."
     recentAverages: RecentAverages!
+    "Uses the full history, whatever the limit."
+    winRates: WinRates!
     matches: [Match!]!
   }
 
@@ -187,6 +190,23 @@ const typeDefs = /* GraphQL */ `
     spm: Float
     "Not rounded. Null when no matches count."
     deathsPer10: Float
+  }
+
+  type WinRates {
+    standard: WinRate!
+    ranked: WinRate!
+  }
+
+  "Uses every saved match in the mode with a win or loss, including short and abandoned ones."
+  type WinRate {
+    wins: Int!
+    losses: Int!
+    "Matches in this mode without a recorded win or loss."
+    noResult: Int!
+    "From 0 to 100, not rounded. Null when there are no wins or losses."
+    winPercent: Float
+    "Whether there are fewer than 20 wins and losses, but at least one."
+    smallSample: Boolean!
   }
 
   type Match {
@@ -388,6 +408,7 @@ export function createGraphqlApp(
               nextUpdateAt: history.nextUpdateAt?.toISOString() ?? null,
               updateProblem: history.problem,
               recentAverages: toRecentAverages(matches),
+              winRates: computeWinRates(history.matches),
               matches: matches.slice(0, limit),
             };
           },

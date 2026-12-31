@@ -66,6 +66,7 @@ packages/metrics/src/
   formulas.ts   SPM, deaths per 10, pooled averages
   filtering.ts  which matches count and why (FilterConfig, RawMatch)
   goals.ts      baseline, progress, when a goal was met
+  winRates.ts   standard and ranked win rates; keeps short and abandoned matches
   index.ts      re-exports everything
 apps/api/src/
   deadlock/schema.ts  runtime validation of API matches (zod)

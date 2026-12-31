@@ -38,6 +38,21 @@ export interface RecentAverages {
   deathsPer10: number | null;
 }
 
+export interface WinRate {
+  wins: number;
+  losses: number;
+  /** Matches without a recorded win or loss. */
+  noResult: number;
+  /** Null when there are no wins or losses. */
+  winPercent: number | null;
+  smallSample: boolean;
+}
+
+export interface WinRates {
+  standard: WinRate;
+  ranked: WinRate;
+}
+
 export type UpdateProblem =
   | 'RATE_LIMITED'
   | 'UPSTREAM_TIMEOUT'
@@ -57,6 +72,7 @@ export interface MatchHistory {
   /** Null when the last update worked. */
   updateProblem: UpdateProblem | null;
   recentAverages: RecentAverages;
+  winRates: WinRates;
   matches: Match[];
 }
 
@@ -114,6 +130,10 @@ export async function getMatchHistory(
         nextUpdateAt
         updateProblem
         recentAverages { matchesUsed spm deathsPer10 }
+        winRates {
+          standard { wins losses noResult winPercent smallSample }
+          ranked { wins losses noResult winPercent smallSample }
+        }
         matches {
           id heroId heroName startedAt durationSeconds netWorth deaths gameMode mode outcome
           spm deathsPer10 counted exclusionReasons

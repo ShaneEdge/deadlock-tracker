@@ -15,7 +15,8 @@ A player finds their profile, sees recent matches, sets one goal, and tracks pro
 3. Chart both stats over time, with an optional hero filter.
 4. Set one active goal on one stat.
 5. Show progress from a starting baseline toward the target.
-6. Automated tests, CI, and a public deployment.
+6. Show separate standard and ranked win rates.
+7. Automated tests, CI, and a public deployment.
 
 **Not included**
 
@@ -62,6 +63,18 @@ A match can have several reasons. Excluded matches still appear in the list, wit
 Both fields must be checked, because Street Brawl shares `match_mode` 1 with standard.
 
 `player_match_outcome` values: 0 invalid, 1 win, 2 loss, 3 penalized, 4 penalized party, 5 not scored.
+
+### Win rates
+
+The player page shows two win rates, standard and ranked, using the modes in the table above.
+
+- **Formula:** `wins / (wins + losses)`, shown with 1 decimal next to the wins and losses, such as "54.2% (13 wins, 11 losses)".
+- **Matches used:** all saved matches in that mode with `player_match_outcome` 1 or 2, not only the ones shown on the page. Unlike averages and goals, short and abandoned matches are not excluded.
+- Matches with any other outcome are left out, and the page says how many there were in each mode. The game usually records matches the player left early this way, so they are usually left out.
+- A mode with no matches says "No ranked matches yet", not 0%. If it has matches but none with a win or loss, it says "No ranked wins or losses recorded yet".
+- With fewer than 20 results, the page says it is a small sample.
+- The server calculates them from the matches it has already loaded, with no extra Deadlock API calls.
+- The page always shows "All saved matches with a recorded win or loss." The other rules are behind "How this is counted".
 
 ## Goal rules
 

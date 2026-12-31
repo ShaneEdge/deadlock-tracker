@@ -312,6 +312,31 @@ input {
   line-height: 1.1;
 }
 
+.win-rates div {
+  flex-direction: column;
+}
+
+.win-rates .note {
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.win-rates summary {
+  width: fit-content;
+  margin: 0.375rem 0;
+  padding: 0.625rem 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.win-rates ul {
+  max-width: 40rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
 /* Goal */
 
 .goal {
