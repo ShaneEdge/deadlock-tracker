@@ -10,6 +10,9 @@ export default defineConfig({
       ),
     },
   },
+  // Load packages by the same rules as Node. Otherwise our code gets the development build of
+  // graphql while Yoga gets the normal one, and Yoga does not recognise our errors.
+  ssr: { resolve: { conditions: ['node', 'module-sync'] } },
   test: {
     include: ['packages/**/*.test.ts', 'apps/**/*.test.{ts,tsx}'],
   },
