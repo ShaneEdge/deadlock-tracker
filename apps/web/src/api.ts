@@ -172,28 +172,34 @@ export interface MidGame {
   notLoaded: number;
   withoutData: number;
   /** Null when everything is loaded. */
-  problem: Exclude<UpdateProblem, 'STALE_COPY' | 'EMPTY_ANSWER'> | 'IN_PROGRESS' | null;
+  problem: Exclude<UpdateProblem, 'STALE_COPY'> | 'IN_PROGRESS' | null;
   retryAfterSeconds: number;
+  /** Whether asking for more than the saved numbers may bring more matches. */
+  canLoadMore: boolean;
   standard: MidGameMode;
   ranked: MidGameMode;
 }
 
-/** Slow on a first visit, so this is always asked for on its own. */
-export async function getMidGame(accountId: string, signal: AbortSignal): Promise<MidGame> {
+/** Quick with `savedOnly`. Without it, this can take 30 seconds when there are new matches. */
+export async function getMidGame(
+  accountId: string,
+  savedOnly: boolean,
+  signal: AbortSignal,
+): Promise<MidGame> {
   const mode = `{
     keptUp { wins matches winPercent sharePercent }
     fellBehind { wins matches winPercent sharePercent }
     conclusion
   }`;
   const data = await send<{ midGame: MidGame }>(
-    `query ($accountId: ID!) {
-      midGame(accountId: $accountId) {
-        matchesChecked notLoaded withoutData problem retryAfterSeconds
+    `query ($accountId: ID!, $savedOnly: Boolean!) {
+      midGame(accountId: $accountId, savedOnly: $savedOnly) {
+        matchesChecked notLoaded withoutData problem retryAfterSeconds canLoadMore
         standard ${mode}
         ranked ${mode}
       }
     }`,
-    { accountId },
+    { accountId, savedOnly },
     signal,
   );
   return data.midGame;

@@ -51,7 +51,11 @@ const typeDefs = /* GraphQL */ `
     How a player's souls from 20:00 to 30:00 went together with winning. Can take up to 30
     seconds on a first visit. Can be asked for only once per query.
     """
-    midGame(accountId: ID!): MidGame!
+    midGame(
+      accountId: ID!
+      "Answer straight away from saved numbers, without asking the Deadlock API about matches."
+      savedOnly: Boolean = false
+    ): MidGame!
     "The starting averages a goal set now would get."
     goalStart(accountId: ID!): GoalStart!
     "This browser's goal for this player, if it has one. Other browsers' goals are never shown."
@@ -226,6 +230,8 @@ const typeDefs = /* GraphQL */ `
     problem: MidGameProblem
     "How long until the Deadlock API may be asked again. 0 when it may be asked now."
     retryAfterSeconds: Int!
+    "Whether asking again, without savedOnly, may bring more matches."
+    canLoadMore: Boolean!
     standard: MidGameMode!
     ranked: MidGameMode!
   }
@@ -261,7 +267,9 @@ const typeDefs = /* GraphQL */ `
     UPSTREAM_TIMEOUT
     UPSTREAM_UNAVAILABLE
     UPSTREAM_BAD_DATA
-    "Another request is loading them."
+    "The Deadlock API sent none of the matches we asked for."
+    EMPTY_ANSWER
+    "Another request is loading them, or nobody has asked yet."
     IN_PROGRESS
   }
 
@@ -475,9 +483,12 @@ export function createGraphqlApp(
             const accountId = parseAccountId(args.accountId);
             return lookUp(() => getPlayer(accountId, profiles, clientOptions));
           },
-          midGame: (_parent: unknown, args: { accountId: string }) => {
+          midGame: (
+            _parent: unknown,
+            args: { accountId: string; savedOnly?: boolean | null },
+          ) => {
             const accountId = parseAccountId(args.accountId);
-            return lookUp(() => getMidGame(accountId));
+            return lookUp(() => getMidGame(accountId, { savedOnly: args.savedOnly ?? false }));
           },
           goalStart: (_parent: unknown, args: { accountId: string }) => {
             const accountId = parseAccountId(args.accountId);

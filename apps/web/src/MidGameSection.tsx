@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getMidGame } from './api.js';
 import type { MidGame, MidGameGroup, MidGameMode } from './api.js';
 import {
@@ -10,17 +10,59 @@ import {
   midGameWithoutDataText,
   plural,
 } from './format.js';
-import { useRequest } from './useRequest.js';
+
+/**
+ * Gets the saved numbers first, then asks for new matches if there are any. Unlike useRequest,
+ * it keeps the last numbers while loading and after a failure. Use one per player.
+ */
+function useMidGame(accountId: string) {
+  const [attempt, setAttempt] = useState(0);
+  const [midGame, setMidGame] = useState<MidGame | null>(null);
+  const [status, setStatus] = useState<'loading' | 'done' | 'failed'>('loading');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      const saved = await getMidGame(accountId, true, signal);
+      if (signal.aborted) return;
+      setMidGame(saved);
+      if (saved.canLoadMore) {
+        const latest = await getMidGame(accountId, false, signal);
+        if (signal.aborted) return;
+        setMidGame(latest);
+      }
+      setStatus('done');
+    }
+    load().catch(() => {
+      if (!signal.aborted) setStatus('failed');
+    });
+    return () => controller.abort();
+  }, [accountId, attempt]);
+
+  const retry = useCallback(() => {
+    setStatus('loading');
+    setAttempt((n) => n + 1);
+  }, []);
+  return { midGame, status, retry };
+}
 
 /** Anyone can open any player's page, so nothing here says "you". */
 export function MidGameSection({ accountId }: { accountId: string }) {
-  const [state, retry] = useRequest(getMidGame, accountId);
+  const { midGame, status, retry } = useMidGame(accountId);
   const heading = useRef<HTMLHeadingElement>(null);
-  const midGame = state.status === 'done' ? state.value : null;
+  const hasNumbers =
+    midGame !== null &&
+    (midGame.notLoaded === 0 ||
+      midGame.standard.conclusion !== 'NO_MATCHES' ||
+      midGame.ranked.conclusion !== 'NO_MATCHES');
+  const isFirstLoad = status === 'loading' && !hasNumbers;
   const problem =
-    state.status === 'failed'
-      ? 'The mid game could not be loaded.'
-      : midGame && midGame.notLoaded > 0
+    status === 'failed'
+      ? hasNumbers
+        ? 'The newest matches could not be loaded.'
+        : 'The mid game could not be loaded.'
+      : status === 'done' && midGame && midGame.notLoaded > 0
         ? midGameNotLoadedText(midGame)
         : null;
 
@@ -32,7 +74,7 @@ export function MidGameSection({ accountId }: { accountId: string }) {
 
   return (
     <section
-      className={state.status === 'loading' ? 'mid-game loading' : 'mid-game'}
+      className={isFirstLoad ? 'mid-game loading' : 'mid-game'}
       aria-labelledby="mid-game-heading"
     >
       <h2 id="mid-game-heading" ref={heading} tabIndex={-1}>
@@ -40,8 +82,13 @@ export function MidGameSection({ accountId }: { accountId: string }) {
       </h2>
       <p>Souls this player earned in this stretch, compared with the average enemy.</p>
       <div role="status">
-        {state.status === 'loading' && (
+        {isFirstLoad && (
           <p className="muted">Loading mid game... The first visit can take up to 30 seconds.</p>
+        )}
+        {status === 'loading' && hasNumbers && midGame.notLoaded > 0 && (
+          <p className="muted">
+            Loading {plural(midGame.notLoaded, 'more match', 'more matches')}...
+          </p>
         )}
         {problem && <p>{problem}</p>}
       </div>
@@ -50,23 +97,18 @@ export function MidGameSection({ accountId }: { accountId: string }) {
           Try again
         </button>
       )}
-      {midGame && <Results midGame={midGame} />}
+      {hasNumbers && <Results midGame={midGame} />}
     </section>
   );
 }
 
 function Results({ midGame }: { midGame: MidGame }) {
-  const { matchesChecked, notLoaded, withoutData, standard, ranked } = midGame;
+  const { matchesChecked, withoutData, standard, ranked } = midGame;
   if (matchesChecked === 0) return <p>No counted matches have reached 30 minutes yet.</p>;
-  const nothingYet = standard.conclusion === 'NO_MATCHES' && ranked.conclusion === 'NO_MATCHES';
   return (
     <>
-      {!(nothingYet && notLoaded > 0) && (
-        <>
-          <Mode name="Standard" mode={standard} />
-          <Mode name="Ranked" mode={ranked} />
-        </>
-      )}
+      <Mode name="Standard" mode={standard} />
+      <Mode name="Ranked" mode={ranked} />
       <p className="muted">
         {midGameMatchesText(matchesChecked)}
         {withoutData > 0 && ` ${midGameWithoutDataText(midGame)}`}

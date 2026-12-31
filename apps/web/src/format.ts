@@ -164,6 +164,7 @@ const MID_GAME_PROBLEMS = {
   UPSTREAM_TIMEOUT: 'the Deadlock API did not answer in time',
   UPSTREAM_UNAVAILABLE: 'the Deadlock API isn’t working right now',
   UPSTREAM_BAD_DATA: 'the Deadlock API sent data this app could not use',
+  EMPTY_ANSWER: 'the Deadlock API did not send them',
 };
 
 export function midGameNotLoadedText({

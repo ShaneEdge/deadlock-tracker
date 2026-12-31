@@ -111,6 +111,7 @@ const midGame = (changes: Partial<MidGame> = {}): MidGame => ({
   withoutData: 0,
   problem: null,
   retryAfterSeconds: 0,
+  canLoadMore: false,
   standard: midGameMode([33, 55], [7, 30], 'WINS_LESS_COMMON'),
   ranked: midGameMode([5, 12], [1, 3], 'TOO_FEW'),
   ...changes,
@@ -127,7 +128,7 @@ function serve(handlers: {
   player?: () => Reply;
   history?: () => Reply;
   goal?: () => Reply;
-  midGame?: () => Reply;
+  midGame?: (variables: { savedOnly?: boolean }) => Reply;
   start?: () => Reply;
   owner?: () => Reply;
   setGoal?: (variables: Record<string, unknown>) => Reply;
@@ -136,10 +137,10 @@ function serve(handlers: {
   const fetch = vi.fn(async (_url: string, init: RequestInit) => {
     const { query, variables } = JSON.parse(String(init.body)) as {
       query: string;
-      variables: { query: string };
+      variables: { query: string; savedOnly?: boolean };
     };
     const reply = query.includes('midGame(')
-      ? (handlers.midGame?.() ?? { data: { midGame: midGame() } })
+      ? (handlers.midGame?.(variables) ?? { data: { midGame: midGame() } })
       : query.includes('startOwner')
       ? (handlers.owner?.() ?? { data: { startOwner: true } })
       : query.includes('setGoal(')
@@ -629,6 +630,7 @@ describe('mid game', () => {
     ['a timeout', { notLoaded: 1, problem: 'UPSTREAM_TIMEOUT', retryAfterSeconds: 60 }, '1 match could not be loaded: the Deadlock API did not answer in time. Try again in 1 minute.'],
     ['an outage', { notLoaded: 2, problem: 'UPSTREAM_UNAVAILABLE', retryAfterSeconds: 0 }, 'the Deadlock API isn’t working right now. Try again now.'],
     ['bad data', { notLoaded: 2, problem: 'UPSTREAM_BAD_DATA', retryAfterSeconds: 60 }, 'the Deadlock API sent data this app could not use.'],
+    ['an empty answer', { notLoaded: 9, problem: 'EMPTY_ANSWER', retryAfterSeconds: 3600 }, '9 matches could not be loaded: the Deadlock API did not send them. Try again in 60 minutes.'],
     ['another request loading them', { notLoaded: 100, problem: 'IN_PROGRESS', retryAfterSeconds: 40, standard: noMidGame, ranked: noMidGame }, '100 matches are still being loaded. Try again in 40 seconds.'],
   ])('explains %s, without talking to the reader as the player', async (_name, changes, text) => {
     const found = await openMidGame(midGame(changes));
@@ -670,6 +672,43 @@ describe('mid game', () => {
     await userEvent.keyboard('{Enter}');
     expect(document.activeElement?.textContent).toBe(HEADING);
     expect(await within(found).findByText('60% wins')).toBeTruthy();
+  });
+
+  it('shows saved numbers at once while newer matches load', async () => {
+    let finish: (reply: object) => void = () => {};
+    serve({
+      midGame: ({ savedOnly }) =>
+        savedOnly
+          ? { data: { midGame: midGame({ notLoaded: 1, problem: 'IN_PROGRESS', canLoadMore: true }) } }
+          : new Promise<object>((resolve) => (finish = resolve)),
+    });
+    open('/players/1001');
+    const found = await section();
+    expect(await within(found).findByText('60% wins')).toBeTruthy();
+    expect(within(found).getByText('Loading 1 more match...')).toBeTruthy();
+    expect(within(found).queryByRole('button')).toBeNull();
+    finish({ data: { midGame: midGame({ standard: midGameMode([40, 50], [7, 30], 'WINS_LESS_COMMON') }) } });
+    expect(await within(found).findByText('80% wins')).toBeTruthy();
+    expect(found.textContent).not.toContain('Loading');
+  });
+
+  it('keeps the numbers on screen during Try again, and when it fails', async () => {
+    const partly = { data: { midGame: midGame({ notLoaded: 12, problem: 'RATE_LIMITED', canLoadMore: true }) } };
+    let retried = false;
+    let fail: (reply: object) => void = () => {};
+    serve({
+      midGame: () => (retried ? new Promise<object>((resolve) => (fail = resolve)) : partly),
+    });
+    open('/players/1001');
+    const found = await section();
+    const button = await within(found).findByRole('button', { name: 'Try again' });
+    retried = true;
+    await userEvent.click(button);
+    expect(within(found).getByText('60% wins')).toBeTruthy();
+    fail(failure('DATABASE_UNAVAILABLE'));
+    expect(await within(found).findByText('The newest matches could not be loaded.')).toBeTruthy();
+    expect(within(found).getByText('60% wins')).toBeTruthy();
+    expect(within(found).getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
   it('keeps the explanation behind a native control', async () => {

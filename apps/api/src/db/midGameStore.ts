@@ -18,9 +18,12 @@ export interface SavedMidGame {
   canTryAgain: boolean;
 }
 
+/** EMPTY_ANSWER: the API sent none of the matches we asked for. */
+export type MidGameProblem = DeadlockApiErrorCode | 'EMPTY_ANSWER';
+
 export interface MidGameTurn {
   /** Why the last request failed. Null when it worked, or while one is running. */
-  problem: DeadlockApiErrorCode | null;
+  problem: MidGameProblem | null;
   secondsUntilNext: number;
 }
 
@@ -102,7 +105,7 @@ export function createMidGameStore(db: Database) {
     saveFailure(
       accountId: number,
       reservation: Reservation,
-      problem: DeadlockApiErrorCode,
+      problem: MidGameProblem,
       retryAfterSeconds: number | null,
     ): Promise<void> {
       return db.transaction(async (query) => {
@@ -124,7 +127,7 @@ export function createMidGameStore(db: Database) {
         [accountId],
       );
       return {
-        problem: (row?.mid_game_problem ?? null) as DeadlockApiErrorCode | null,
+        problem: (row?.mid_game_problem ?? null) as MidGameProblem | null,
         secondsUntilNext: Number(row?.seconds_left ?? 0),
       };
     },

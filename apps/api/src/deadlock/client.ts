@@ -123,14 +123,17 @@ export async function fetchHeroNames(options: ClientOptions = {}): Promise<Map<n
   return new Map(rows.map((hero) => [hero.id, hero.name]));
 }
 
-/**
- * Everyone's souls over time in several matches, by match ID, in one request. Matches the API
- * does not have, or sends damaged, are left out. Never retries.
- */
+export interface FetchedMatchPlayers {
+  /** By match ID. Matches the API does not have, or sent damaged, are left out. */
+  found: Map<number, ApiMatchPlayer[]>;
+  damaged: number;
+}
+
+/** Everyone's souls over time in several matches, in one request. Never retries. */
 export async function fetchMatchPlayers(
   matchIds: number[],
   options: ClientOptions = {},
-): Promise<Map<number, ApiMatchPlayer[]>> {
+): Promise<FetchedMatchPlayers> {
   const params = new URLSearchParams({
     match_ids: matchIds.join(','),
     include_info: 'false',
@@ -141,8 +144,11 @@ export async function fetchMatchPlayers(
     timeoutMs: BULK_TIMEOUT_MS,
     ...options,
   });
-  const { rows } = readList(response, text, apiMatchPlayersSchema, 'matches');
-  return new Map(rows.map((match) => [match.match_id, match.players]));
+  const { rows, rejected } = readRows(response, text, apiMatchPlayersSchema, 'matches');
+  return {
+    found: new Map(rows.map((match) => [match.match_id, match.players])),
+    damaged: rejected.length,
+  };
 }
 
 /** Sends one request. Turns timeouts and connection failures into DeadlockApiError. */
@@ -174,8 +180,8 @@ async function request(
   }
 }
 
-/** Returns the valid rows, or throws when the answer is an error or not usable at all. */
-function readList<Schema extends z.ZodType>(
+/** Returns the valid rows, or throws when the answer is an error or not a list. */
+function readRows<Schema extends z.ZodType>(
   response: Response,
   text: string,
   schema: Schema,
@@ -207,6 +213,17 @@ function readList<Schema extends z.ZodType>(
       `The Deadlock API sent something that is not a list of ${what}.`,
     );
   }
+  return parsed;
+}
+
+/** Like readRows, but also throws when there are rows and none of them are valid. */
+function readList<Schema extends z.ZodType>(
+  response: Response,
+  text: string,
+  schema: Schema,
+  what: string,
+): ParsedRows<z.output<Schema>> {
+  const parsed = readRows(response, text, schema, what);
   if (parsed.rows.length === 0 && parsed.rejected.length > 0) {
     throw new DeadlockApiError(
       'UPSTREAM_BAD_DATA',

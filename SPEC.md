@@ -163,13 +163,14 @@ A refresh only happens when someone opens the player's page, and only once `next
 
 ### When the mid game is loaded
 
-The page asks for this on its own, after the matches are shown, so it can never hold up or break the rest. It is one bulk request, for at most 100 matches, with its own reservation (`next_mid_game_at`). It never changes `next_sync_at`.
+The page asks for this on its own, after the matches are shown, so it can never hold up or break the rest. It shows the saved numbers straight away, then asks for new matches and keeps the numbers on screen meanwhile. The request to the Deadlock API is one bulk request, for at most 100 matches, with its own reservation (`next_mid_game_at`). It never changes `next_sync_at`.
 
 | Event | What happens next |
 | --- | --- |
 | Request starts | Reserved for 1 minute. The request stops after 30 seconds |
 | Success | The reservation ends. Only matches without an answer are asked for next time |
-| 429, other error, timeout or unusable data | Wait 1 minute, or the API's wait time if longer, up to 1 hour. No match uses up a try |
+| Several matches asked for, some for the first time, and not one arrives usable | Probably a fault in the API. Wait 1 hour. No match uses up a try |
+| 429, other error, timeout or an answer that is not a list | Wait 1 minute, or the API's wait time if longer, up to 1 hour. No match uses up a try |
 | A match can be used | Saved, and never asked for again for this player |
 | A match can never be used, such as when the player opted out of tracking | Saved as unusable, and never asked for again |
 | A match is absent or damaged in the answer | Tried again after 1 hour, then after 1 day, then never |

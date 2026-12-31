@@ -65,7 +65,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
         <>
           <Averages averages={history.value.recentAverages} />
           <WinRatesSection rates={history.value.winRates} />
-          <MidGameSection accountId={accountId} />
+          <MidGameSection key={accountId} accountId={accountId} />
           <GoalSection accountId={accountId} />
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>

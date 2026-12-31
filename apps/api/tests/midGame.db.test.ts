@@ -244,7 +244,6 @@ describe('failures', () => {
     ['UPSTREAM_UNAVAILABLE', () => fakeFetch('', { status: 503, headers: { 'retry-after': '90' } }), 90],
     ['UPSTREAM_TIMEOUT', slow, 60],
     ['UPSTREAM_BAD_DATA', () => fakeFetch('<html>'), 60],
-    ['UPSTREAM_BAD_DATA', () => fakeFetch([{ match_id: 2 }]), 60],
   ])('%s: keeps saved numbers, uses no tries and waits', async (problem, failing, wait) => {
     await savePlayer([1]);
     await visit(bulkApi());
@@ -275,6 +274,78 @@ describe('failures', () => {
   });
 });
 
+describe('answers with nothing usable', () => {
+  const damaged = (id: number) => ({ match_id: id, players: 'nonsense' });
+  /** Visits long after each wait has passed, and gives how many requests were made in total. */
+  const visitOften = async (fetch: ReturnType<typeof bulkApi>, times: number) => {
+    for (let i = 0; i < times; i++) {
+      await visit(fetch);
+      await pass('2 days');
+    }
+    return fetch.mock.calls.length;
+  };
+
+  it('gives up on a match that stays damaged when asked for alone', async () => {
+    await savePlayer([1]);
+    const fetch = bulkApi(damaged);
+    expect(await visit(fetch)).toMatchObject({ notLoaded: 0, withoutData: 1, problem: null });
+    await pass('2 days');
+    expect(await visitOften(fetch, 5)).toBe(3);
+  });
+
+  it.each([
+    ['damaged', damaged],
+    ['absent', () => null],
+  ])('gives up on several %s matches once others have arrived', async (_name, bad) => {
+    await savePlayer([1, 2, 3]);
+    await visit(bulkApi((id) => (id === 1 ? bulkMatch(id) : bad(id))));
+    await pass('2 days');
+    expect(await visitOften(bulkApi(bad), 5)).toBe(2);
+  });
+
+  it.each<[string, string, (id: number) => unknown]>([
+    ['empty', 'EMPTY_ANSWER', () => null],
+    ['all damaged', 'UPSTREAM_BAD_DATA', damaged],
+  ])('treats an %s answer about new matches as a failure, and waits an hour', async (_name, problem, bad) => {
+    await savePlayer(upTo(100));
+    const fetch = bulkApi(bad);
+    const view = await visit(fetch);
+    expect(view).toMatchObject({ notLoaded: 100, withoutData: 0, problem });
+    expect(view.retryAfterSeconds).toBeGreaterThan(3500);
+    expect(await rows()).toEqual([]);
+    await pass('59 minutes');
+    await visit(fetch);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await pass('1 minute');
+    expect(await visit(bulkApi())).toMatchObject({ notLoaded: 0, problem: null });
+  });
+
+  it('keeps the good matches when one has an impossible number of souls', async () => {
+    await savePlayer([1, 2, 3]);
+    const view = await visit(
+      bulkApi((id) => {
+        const match = bulkMatch(id);
+        if (id === 2) match.players[7]!.stats_net_worth[3] = 2_147_483_000;
+        return match;
+      }),
+    );
+    expect(view).toMatchObject({ notLoaded: 0, withoutData: 1, standard: { keptUp: { matches: 2 } } });
+  });
+});
+
+describe('saved numbers', () => {
+  it('come straight away, without asking the API or taking a turn', async () => {
+    await savePlayer([1]);
+    await visit(bulkApi());
+    await savePlayer([2]);
+    const hanging = vi.fn<typeof fetch>(() => new Promise(() => {}));
+    const view = await server(hanging)(PLAYER, { savedOnly: true });
+    expect(view).toMatchObject({ notLoaded: 1, canLoadMore: true, standard: { keptUp: { matches: 1 } } });
+    expect(hanging).not.toHaveBeenCalled();
+    expect(await visit(bulkApi())).toMatchObject({ notLoaded: 0, canLoadMore: false });
+  });
+});
+
 describe('GraphQL', () => {
   const ask = async (query: string, fetch = bulkApi()) => {
     const response = await createTestApp({ fetch }, undefined, server(fetch)).fetch(
@@ -294,7 +365,7 @@ describe('GraphQL', () => {
     const mode = `{ keptUp { ${fields} } fellBehind { ${fields} } conclusion }`;
     expect(
       await ask(`{ midGame(accountId: "${PLAYER}") {
-        matchesChecked notLoaded withoutData problem retryAfterSeconds standard ${mode} ranked ${mode}
+        matchesChecked notLoaded withoutData problem retryAfterSeconds canLoadMore standard ${mode} ranked ${mode}
       } }`),
     ).toEqual({
       data: {
@@ -304,6 +375,7 @@ describe('GraphQL', () => {
           withoutData: 0,
           problem: null,
           retryAfterSeconds: 0,
+          canLoadMore: false,
           standard: {
             keptUp: { wins: 1, matches: 1, winPercent: 100, sharePercent: 100 },
             fellBehind: { wins: 0, matches: 0, winPercent: null, sharePercent: 0 },
