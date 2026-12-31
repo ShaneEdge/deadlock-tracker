@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
+import type { Plugin, YogaInitialContext } from 'graphql-yoga';
 import { allowedHostsOnly, hasAllowedHost, readAllowedHosts } from './allowedHosts.js';
 import { avatars } from './avatars.js';
 import { DatabaseUnavailableError } from './db/database.js';
@@ -7,12 +8,15 @@ import type { SavedHistory, Store } from './db/store.js';
 import { DeadlockApiError, fetchPlayer } from './deadlock/client.js';
 import type { ClientOptions } from './deadlock/client.js';
 import { MAX_ACCOUNT_ID } from './deadlock/schema.js';
+import { GoalError } from './goals.js';
+import type { GoalInput, GoalRequest, Goals, GoalStartOption, GoalView } from './goals.js';
 import { createHeroNames } from './heroNames.js';
 import { toMatchViews, toRecentAverages } from './matchHistory.js';
 import type { MatchView } from './matchHistory.js';
+import { cookieForOwner, newOwnerSecret, ownerIdOf, readOwnerSecret } from './ownerCookie.js';
 import { findPlayers, SearchInputError, toPlayerView } from './playerSearch.js';
 import type { PlayerView } from './playerSearch.js';
-import { eachLookupOncePerQuery, jsonPostOnly } from './requestGuards.js';
+import { eachLookupOncePerQuery, jsonPostOnly, ownPagesOnly } from './requestGuards.js';
 import { SyncInProgressError } from './syncMatches.js';
 
 const DEFAULT_LIMIT = 20;
@@ -41,6 +45,97 @@ const typeDefs = /* GraphQL */ `
     fails, this is the profile we saved last time.
     """
     player(accountId: ID!): Player
+    "The starting averages a goal set now would get."
+    goalStart(accountId: ID!): GoalStart!
+    "This browser's goal for this player, if it has one. Other browsers' goals are never shown."
+    goal(accountId: ID!): Goal
+  }
+
+  type Mutation {
+    """
+    Gives this browser the cookie its goals will belong to, unless it has one. Ask for this
+    before setGoal, which refuses when the cookie did not come back.
+    """
+    startOwner: Boolean!
+    setGoal(
+      accountId: ID!
+      metric: Metric!
+      "Leave out for all heroes."
+      heroId: Int
+      "Souls per minute: a whole number. Deaths per 10 minutes: up to 2 decimals."
+      target: Float!
+      "The starting average the player was shown. Nothing is saved if it has changed."
+      expectedBaseline: Float!
+    ): Goal!
+    "Null once ended. Gives the goal back if it turns out to be met, because met goals stay met."
+    endGoal(accountId: ID!, goalId: ID!): Goal
+  }
+
+  enum Metric {
+    SPM
+    DEATHS_PER_10
+  }
+
+  type GoalStart {
+    "Counted matches needed for a starting average."
+    matchesNeeded: Int!
+    "The hero played most in the latest 20 counted matches, if it has enough matches."
+    suggestedHeroId: Int
+    "All heroes first, then each hero played, most matches first."
+    options: [GoalStartOption!]!
+  }
+
+  "The averages and dates are null when there are too few matches."
+  type GoalStartOption {
+    "Null means all heroes."
+    heroId: Int
+    heroName: String
+    countedMatches: Int!
+    "How many of them the averages use, up to 20."
+    matchesUsed: Int!
+    spm: Float
+    deathsPer10: Float
+    firstMatchAt: String
+    lastMatchAt: String
+  }
+
+  type Goal {
+    id: ID!
+    metric: Metric!
+    "Null means all heroes."
+    heroId: Int
+    heroName: String
+    target: Float!
+    "Saved once when the goal was set. Not rounded."
+    baseline: Float!
+    createdAt: String!
+    status: GoalStatus!
+    "Counted matches started after the goal was set. Null once the goal is met."
+    newMatches: Int
+    "New matches needed before there is a current average."
+    matchesNeeded: Int!
+    "New matches needed before the goal can be met."
+    matchesToMeet: Int!
+    "Average of the latest 10 new matches, or the average that met the goal. Not rounded."
+    current: Float
+    "From 0 to 100, not rounded. Null when there are too few new matches."
+    progressPercent: Float
+    comparedToStart: Comparison
+    "Whether the current average reaches the target. The goal is only met after 10 matches."
+    atTarget: Boolean!
+    "When the match that met the goal started."
+    metAt: String
+  }
+
+  enum GoalStatus {
+    ACTIVE
+    MET
+  }
+
+  enum Comparison {
+    BETTER
+    SAME
+    WORSE
   }
 
   "A short number is looked up as both an ID and a name, so one lookup can fail alone."
@@ -179,6 +274,9 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
     if (error instanceof DatabaseUnavailableError) {
       throw new GraphQLError(error.message, { extensions: { code: error.code } });
     }
+    if (error instanceof GoalError) {
+      throw new GraphQLError(error.message, { extensions: { code: error.code, ...error.details } });
+    }
     if (error instanceof SyncInProgressError) {
       const { message, retryAfterSeconds } = error;
       throw new GraphQLError(message, { extensions: { code: 'SYNC_IN_PROGRESS', retryAfterSeconds } });
@@ -197,6 +295,7 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
 export interface PlayerData {
   getHistory: (accountId: number) => Promise<SavedHistory>;
   profiles: Pick<Store, 'saveProfile' | 'loadProfile'>;
+  goals: Goals;
 }
 
 /** Looks up a profile and remembers it. Falls back to the saved one if the API fails. */
@@ -232,11 +331,27 @@ function logProfileProblem(error: unknown): null {
 }
 
 export function createGraphqlApp(
-  { getHistory, profiles }: PlayerData,
+  { getHistory, profiles, goals }: PlayerData,
   clientOptions: ClientOptions = {},
   allowedHosts: ReadonlySet<string> = readAllowedHosts(),
 ) {
   const heroNames = createHeroNames(clientOptions);
+  const heroName = async ({ heroId }: { heroId: number | null }) =>
+    heroId === null ? null : ((await heroNames()).get(heroId) ?? null);
+
+  const cookies = new WeakMap<Request, string>();
+  const sendOwnerCookie: Plugin = {
+    onResponse({ request, response }) {
+      const cookie = cookies.get(request);
+      if (cookie) response.headers.append('set-cookie', cookie);
+    },
+  };
+  /** The database only ever sees this scrambled form of the cookie. */
+  const ownerOf = ({ request }: YogaInitialContext) => {
+    const secret = readOwnerSecret(request);
+    return secret === null ? null : ownerIdOf(secret);
+  };
+
   return createYoga({
     logging: 'warn', // the default logs every request
     cors: false, // stops other sites reading answers; jsonPostOnly stops them sending queries
@@ -246,6 +361,8 @@ export function createGraphqlApp(
       allowedHostsOnly(allowedHosts), // first, so no other plugin runs for a wrong address
       avatars(clientOptions),
       jsonPostOnly,
+      ownPagesOnly,
+      sendOwnerCookie,
       eachLookupOncePerQuery,
     ],
     schema: createSchema({
@@ -280,10 +397,54 @@ export function createGraphqlApp(
             const accountId = parseAccountId(args.accountId);
             return lookUp(() => getPlayer(accountId, profiles, clientOptions));
           },
+          goalStart: (_parent: unknown, args: { accountId: string }) => {
+            const accountId = parseAccountId(args.accountId);
+            return lookUp(() => goals.getStart(accountId));
+          },
+          goal: async (
+            _parent: unknown,
+            args: { accountId: string },
+            context: YogaInitialContext,
+          ) => {
+            const accountId = parseAccountId(args.accountId);
+            const goal = await lookUp(() => goals.get(ownerOf(context), accountId));
+            const secret = readOwnerSecret(context.request);
+            // Browsers drop cookies after 400 days at most, so start the count again.
+            if (goal && secret) cookies.set(context.request, cookieForOwner(secret));
+            return goal;
+          },
         },
-        Match: {
-          heroName: async (match: MatchView) => (await heroNames()).get(match.heroId) ?? null,
+        Mutation: {
+          startOwner: (_parent: unknown, _args: unknown, { request }: YogaInitialContext) => {
+            const secret = readOwnerSecret(request) ?? newOwnerSecret();
+            cookies.set(request, cookieForOwner(secret));
+            return true;
+          },
+          setGoal: (
+            _parent: unknown,
+            args: GoalInput & { accountId: string },
+            context: YogaInitialContext,
+          ) => {
+            const accountId = parseAccountId(args.accountId);
+            const request: GoalRequest = { ...args, accountId, heroId: args.heroId ?? null };
+            return lookUp(() => goals.set(ownerOf(context), request));
+          },
+          endGoal: (
+            _parent: unknown,
+            args: { accountId: string; goalId: string },
+            context: YogaInitialContext,
+          ) => {
+            const accountId = parseAccountId(args.accountId);
+            return lookUp(() => goals.end(ownerOf(context), accountId, args.goalId));
+          },
         },
+        // The names on the left are what GraphQL shows; the values are what our code uses.
+        Metric: { SPM: 'spm', DEATHS_PER_10: 'deaths_per_10' },
+        GoalStatus: { ACTIVE: 'active', MET: 'met' },
+        Comparison: { BETTER: 'better', SAME: 'same', WORSE: 'worse' },
+        Match: { heroName: (match: MatchView) => heroName(match) },
+        Goal: { heroName: (goal: GoalView) => heroName(goal) },
+        GoalStartOption: { heroName: (option: GoalStartOption) => heroName(option) },
       },
     }),
   });

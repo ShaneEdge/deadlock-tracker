@@ -3,9 +3,9 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Match, MatchHistory, Player, PlayerSearch } from '../src/api.js';
+import type { Goal, GoalStart, Match, MatchHistory, Player, PlayerSearch } from '../src/api.js';
 import { App } from '../src/App.js';
-import { formatDate } from '../src/format.js';
+import { formatDate, parseTarget } from '../src/format.js';
 
 const owl: Player = { accountId: '1001', name: 'Night Owl', avatarUrl: null, matchesLast30Days: 42 };
 
@@ -50,6 +50,36 @@ const found = (players: Player[], changes: Partial<PlayerSearch> = {}) => ({
   },
 });
 
+const goalStart: GoalStart = {
+  matchesNeeded: 5,
+  suggestedHeroId: 31,
+  options: [
+    { heroId: null, heroName: null, countedMatches: 243, matchesUsed: 20, spm: 1290.39, deathsPer10: 1.288, firstMatchAt: '2025-06-01T12:00:00.000Z', lastMatchAt: '2025-06-10T12:00:00.000Z' },
+    { heroId: 31, heroName: 'Lash', countedMatches: 12, matchesUsed: 12, spm: 1251.15, deathsPer10: 1.169, firstMatchAt: '2025-05-01T12:00:00.000Z', lastMatchAt: '2025-06-10T12:00:00.000Z' },
+    { heroId: 72, heroName: 'Solomon', countedMatches: 3, matchesUsed: 3, spm: null, deathsPer10: null, firstMatchAt: null, lastMatchAt: null },
+  ],
+};
+
+const goal = (changes: Partial<Goal> = {}): Goal => ({
+  id: 'goal-1',
+  metric: 'SPM',
+  heroId: null,
+  heroName: null,
+  target: 1400,
+  baseline: 1290.39,
+  createdAt: '2025-06-11T12:00:00.000Z',
+  status: 'ACTIVE',
+  newMatches: 6,
+  matchesNeeded: 4,
+  matchesToMeet: 10,
+  current: 1350,
+  progressPercent: 54.38,
+  comparedToStart: 'BETTER',
+  atTarget: false,
+  metAt: null,
+  ...changes,
+});
+
 type Reply = object | Promise<object>;
 const failure = (code: string, extra = {}) => ({
   errors: [{ message: `message for ${code}`, extensions: { code, ...extra } }],
@@ -60,13 +90,28 @@ function serve(handlers: {
   search?: (query: string) => Reply;
   player?: () => Reply;
   history?: () => Reply;
+  goal?: () => Reply;
+  start?: () => Reply;
+  owner?: () => Reply;
+  setGoal?: (variables: Record<string, unknown>) => Reply;
+  endGoal?: () => Reply;
 }) {
   const fetch = vi.fn(async (_url: string, init: RequestInit) => {
     const { query, variables } = JSON.parse(String(init.body)) as {
       query: string;
       variables: { query: string };
     };
-    const reply = query.includes('searchPlayers')
+    const reply = query.includes('startOwner')
+      ? (handlers.owner?.() ?? { data: { startOwner: true } })
+      : query.includes('setGoal(')
+        ? handlers.setGoal?.(variables)
+        : query.includes('endGoal(')
+          ? handlers.endGoal?.()
+          : query.includes('goalStart(')
+            ? (handlers.start?.() ?? { data: { goalStart } })
+            : query.includes('goal(')
+              ? (handlers.goal?.() ?? { data: { goal: null } })
+              : query.includes('searchPlayers')
       ? handlers.search?.(variables.query)
       : query.includes('matchHistory')
         ? (handlers.history?.() ?? { data: { matchHistory: history() } })
@@ -75,6 +120,11 @@ function serve(handlers: {
     return new Response(JSON.stringify(await reply));
   });
   vi.stubGlobal('fetch', fetch);
+  // jsdom has no locks. saveGoal.test.ts covers tabs taking turns.
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { request: (_name: string, work: () => unknown) => work() },
+  });
   return fetch;
 }
 
@@ -90,6 +140,12 @@ const openHistory = (value: MatchHistory) => {
   const fetch = serve({ history: () => ({ data: { matchHistory: value } }) });
   open('/players/1001');
   return fetch;
+};
+
+const openGoal = async (value: Goal) => {
+  serve({ goal: () => ({ data: { goal: value } }) });
+  open('/players/1001');
+  return (await screen.findByRole('heading', { name: /^Your goal/ })).closest('section')!;
 };
 
 afterEach(() => {
@@ -443,10 +499,225 @@ describe('player page', () => {
     expect(await screen.findByText(/The newest 60 of 1,500 matches/)).toBeTruthy();
     const heroes = () => screen.getAllByText(/^Hero no\./).map((cell) => cell.textContent);
     expect(heroes()).toEqual(matches.slice(0, 50).map((m) => m.heroName));
+    await screen.findByLabelText('Target'); // the goal form has finished loading
     const calls = fetch.mock.calls.length;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show 10 more' }));
     expect(heroes()).toHaveLength(60);
     expect(document.activeElement?.textContent).toContain('Hero no. 50');
     expect(fetch.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('setting a goal', () => {
+  const openForm = async (handlers: Parameters<typeof serve>[0] = {}) => {
+    const fetch = serve(handlers);
+    open('/players/1001');
+    const box = await screen.findByLabelText<HTMLInputElement>('Target');
+    return { fetch, box, form: box.closest('section')!, user: userEvent.setup() };
+  };
+  const sentTo = (fetch: ReturnType<typeof serve>, name: string) =>
+    fetch.mock.calls.filter(([, init]) => String(init.body).includes(name));
+
+  it('shows the start, the hero tip and the cookie warning before anything is saved', async () => {
+    const { form } = await openForm();
+    expect(form.textContent).toContain('Your starting average: 1,290 souls per minute');
+    expect(form.textContent).toMatch(/From your latest 20 counted matches, .*2025 – .*2025\. It is saved once/);
+    expect(form.textContent).toContain('choosing one is a fairer test. You’ve played Lash the most lately.');
+    expect(form.textContent).toContain('If you clear your cookies, you lose access to it');
+    expect(form.textContent).toContain('Only matches you start after saving will count.');
+  });
+
+  it('updates the start when the hero or stat changes, and says when there are too few matches', async () => {
+    const { form, user } = await openForm();
+    await user.selectOptions(screen.getByLabelText('Hero'), '31');
+    expect(form.textContent).toContain('Your starting average: 1,251');
+    await user.click(screen.getByLabelText('Deaths per 10 minutes'));
+    expect(form.textContent).toContain('Your starting average: 1.17 deaths per 10 minutes');
+    expect(form.textContent).toContain('Must be lower than 1.17.');
+    await user.selectOptions(screen.getByLabelText('Hero'), '72');
+    expect(form.textContent).toContain('You need 5 counted matches on Solomon to set this goal. You have 3.');
+    expect(screen.queryByRole('button', { name: 'Save goal' })).toBeNull();
+  });
+
+  it.each([
+    ['Souls per minute', '1290', 'must be higher than your starting average of 1,290'],
+    ['Souls per minute', 'abc', 'Type a whole number'],
+    ['Deaths per 10 minutes', '1.29', 'must be lower than your starting average of 1.29'],
+    ['Deaths per 10 minutes', '1.234', 'up to 2 decimals'],
+  ])('refuses %s with target %s', async (stat, text, message) => {
+    const { fetch, box, user } = await openForm();
+    await user.click(screen.getByLabelText(stat));
+    await user.type(box, `${text}{Enter}`);
+    expect(screen.getByRole('alert').textContent).toContain(message);
+    expect(document.activeElement).toBe(box);
+    expect(sentTo(fetch, 'setGoal')).toEqual([]);
+  });
+
+  it('works by keyboard, and shows the goal as loaded again from the server', async () => {
+    let saved: Goal | null = null;
+    const setGoal = vi.fn(() => {
+      saved = goal({ newMatches: 0, current: null, progressPercent: null, comparedToStart: null });
+      return { data: { setGoal: saved } };
+    });
+    const { fetch, box, user } = await openForm({ goal: () => ({ data: { goal: saved } }), setGoal });
+    await user.type(box, '1,400{Enter}');
+    const heading = await screen.findByRole('heading', { name: 'Your goal: 1,400 souls per minute, all heroes' });
+    expect(document.activeElement).toBe(heading);
+    expect(setGoal).toHaveBeenCalledWith({
+      accountId: '1001', metric: 'SPM', heroId: null, target: 1400, expectedBaseline: 1290.39,
+    });
+    const order = fetch.mock.calls.map(([, init]) => /startOwner|setGoal\(| goal\(/.exec(String(init.body))?.[0]);
+    expect(order.filter(Boolean)).toEqual([' goal(', 'startOwner', 'setGoal(', ' goal(']);
+  });
+
+  it('says so when the browser did not keep the cookie, and keeps what was typed', async () => {
+    const { box, user } = await openForm({ setGoal: () => failure('COOKIE_NOT_KEPT') });
+    await user.type(box, '1400{Enter}');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This browser didn’t keep the cookie');
+    expect(alert.textContent).toContain('Your goal can’t be shown here. Nothing was saved.');
+    expect(alert.textContent).toContain('Check your cookie settings or try another browser.');
+    expect(box.value).toBe('1400');
+    expect(screen.queryByRole('heading', { name: /^Your goal/ })).toBeNull();
+  });
+
+  it('says so when the saved goal cannot be loaded again, without claiming nothing was saved', async () => {
+    const { box, user } = await openForm({ setGoal: () => ({ data: { setGoal: goal() } }) });
+    await user.type(box, '1400{Enter}');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This browser didn’t keep the cookie');
+    expect(alert.textContent).not.toContain('Nothing was saved');
+    expect(box.value).toBe('1400');
+  });
+
+  it('shows the database message, not the cookie one, when that is why loading again failed', async () => {
+    let calls = 0;
+    const { box, user } = await openForm({
+      goal: () => (++calls === 1 ? { data: { goal: null } } : calls < 4 ? failure('DATABASE_UNAVAILABLE') : { data: { goal: goal() } }),
+      setGoal: () => ({ data: { setGoal: goal() } }),
+    });
+    await user.type(box, '1400{Enter}');
+    expect(await screen.findByText("This app's database isn't running")).toBeTruthy();
+    expect(screen.queryByText(/keep the cookie/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: /^Your goal/ })).toBeTruthy();
+  });
+
+  it('keeps what was typed when the database stops while saving', async () => {
+    const { box, user } = await openForm({ setGoal: () => failure('DATABASE_UNAVAILABLE') });
+    await user.type(box, '1400{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toContain("This app's database isn't running");
+    expect(box.value).toBe('1400');
+  });
+
+  it('shows the new average when it changed, and saves nothing', async () => {
+    let start = goalStart;
+    const { box, form, user } = await openForm({
+      start: () => ({ data: { goalStart: start } }),
+      setGoal: () => {
+        start = { ...goalStart, options: [{ ...goalStart.options[0]!, spm: 1301.2 }] };
+        return failure('START_CHANGED');
+      },
+    });
+    await user.type(box, '1400{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toContain('It was 1,290 and is now 1,301');
+    expect(form.textContent).toContain('Your starting average: 1,301');
+    expect(box.value).toBe('1400');
+  });
+
+  it('offers to show a goal that was set in another tab', async () => {
+    let saved: Goal | null = null;
+    const { box, user } = await openForm({
+      goal: () => ({ data: { goal: saved } }),
+      setGoal: () => {
+        saved = goal();
+        return failure('GOAL_ALREADY_SET');
+      },
+    });
+    await user.type(box, '1500{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Show my goal' }));
+    expect(await screen.findByRole('heading', { name: /^Your goal: 1,400/ })).toBeTruthy();
+  });
+});
+
+describe('the cookie warning', () => {
+  it.each(['ended in another tab', 'met and being replaced'])(
+    'is not shown for a goal that was loaded fine after a brief failure, then %s',
+    async (what) => {
+      const isMet = what.startsWith('met');
+      const saved = goal(isMet ? { status: 'MET', metAt: '2025-06-20T12:00:00.000Z' } : {});
+      // Nothing yet; the check after saving fails; loading again works; later the goal is gone.
+      const answers = [{ data: { goal: null } }, failure('SERVER_OFF'), { data: { goal: saved } }];
+      serve({
+        goal: () => answers.shift() ?? { data: { goal: null } },
+        setGoal: () => ({ data: { setGoal: goal() } }),
+        endGoal: () => failure('GOAL_NOT_FOUND'),
+      });
+      open('/players/1001');
+      const user = userEvent.setup();
+      await user.type(await screen.findByLabelText('Target'), '1400{Enter}');
+      await screen.findByRole('heading', { name: /^Your goal/ });
+      if (isMet) {
+        await user.click(screen.getByRole('button', { name: 'Set a new goal' }));
+      } else {
+        await user.click(screen.getByRole('button', { name: 'End goal' }));
+        await user.click(screen.getByRole('button', { name: 'End goal' }));
+      }
+      await screen.findByLabelText('Target');
+      expect(screen.queryByText(/keep the cookie/)).toBeNull();
+    },
+  );
+});
+
+describe('an existing goal', () => {
+  it.each<[string, Partial<Goal>, string[]]>([
+    ['progress', {}, ['Start1,290', 'Current1,350', 'Target1,400', '54%', '6 new matches count so far.', 'Better than']],
+    ['too few matches', { newMatches: 2, current: null, progressPercent: null, comparedToStart: null }, ['Current–', 'Not enough matches yet: 2 of 4 new matches played.']],
+    ['worse', { current: 1262, progressPercent: 0, comparedToStart: 'WORSE' }, ['You’re doing worse than when you started: 1,262 now, 1,290 then.', '0%']],
+    ['worse by too little to see', { current: 1290.1, progressPercent: 0, comparedToStart: 'WORSE' }, ['About the same as when you started.']],
+    ['at the target early', { current: 1412, progressPercent: 100, atTarget: true }, ['At your target. 4 more matches to confirm it.', '100%']],
+    ['just short', { newMatches: 12, current: 1399.8, progressPercent: 99.8 }, ['Just short of your target.', '99%', 'Current uses the latest 10.']],
+    ['met', { status: 'MET', newMatches: null, current: 1412, progressPercent: 100, atTarget: true, metAt: '2025-06-20T12:00:00.000Z' }, ['Goal met on', 'You averaged 1,412 over 10 matches. It stays met']],
+    ['deaths on one hero', { metric: 'DEATHS_PER_10', heroId: 31, heroName: 'Lash', target: 1, baseline: 1.288, current: 1.144 }, ['Your goal: 1.00 deaths per 10 minutes, Lash', 'Start1.29', 'Current1.14']],
+  ])('shows %s', async (_name, changes, texts) => {
+    const section = await openGoal(goal(changes));
+    for (const text of texts) expect(section.textContent).toContain(text);
+  });
+
+  it('asks before ending, then offers the form', async () => {
+    const endGoal = vi.fn(() => ({ data: { endGoal: null } }));
+    serve({ goal: () => ({ data: { goal: goal() } }), endGoal });
+    open('/players/1001');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'End goal' }));
+    expect(screen.getByText(/End this goal\?/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(endGoal).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'End goal' }));
+    await user.click(screen.getByRole('button', { name: 'End goal' }));
+    expect(await screen.findByRole('heading', { name: 'Set a goal' })).toBeTruthy();
+  });
+
+  it('lets a met goal be replaced, but not ended', async () => {
+    await openGoal(goal({ status: 'MET', metAt: '2025-06-20T12:00:00.000Z' }));
+    expect(screen.queryByRole('button', { name: 'End goal' })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Set a new goal' }));
+    expect(await screen.findByLabelText('Target')).toBeTruthy();
+  });
+});
+
+describe('reading a typed target', () => {
+  it.each([
+    ['SPM', '1400', 1400],
+    ['SPM', ' 1,400 ', 1400],
+    ['SPM', '14.5', null],
+    ['SPM', '10001', null],
+    ['SPM', '0', null],
+    ['DEATHS_PER_10', '1.25', 1.25],
+    ['DEATHS_PER_10', '1,25', 1.25],
+    ['DEATHS_PER_10', '-1', null],
+    ['DEATHS_PER_10', '', null],
+  ] as const)('%s "%s" gives %s', (metric, text, expected) => {
+    expect(parseTarget(metric, text)).toBe(expected);
   });
 });

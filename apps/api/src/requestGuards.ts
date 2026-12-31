@@ -25,6 +25,20 @@ export const jsonPostOnly: Plugin = {
   },
 };
 
+/**
+ * A second lock on the same door. Browsers say where a request came from, and a page cannot
+ * fake it. "same-site" is refused too: cookies ignore port numbers, so another app running on
+ * localhost would otherwise send this browser's goal cookie along.
+ */
+export const ownPagesOnly: Plugin = {
+  onRequestParse({ request }) {
+    const from = request.headers.get('sec-fetch-site');
+    if (from === 'cross-site' || from === 'same-site') {
+      throw refuse('Not for other websites.', 403);
+    }
+  },
+};
+
 function refuse(message: string, status: number, headers: Record<string, string> = {}) {
   return new GraphQLError(message, {
     extensions: { code: 'BAD_REQUEST', http: { status, headers } },
@@ -32,7 +46,15 @@ function refuse(message: string, status: number, headers: Record<string, string>
 }
 
 /** Each of these fields can call the Deadlock API every time it appears in a query. */
-const ONCE_PER_QUERY = ['matchHistory', 'searchPlayers', 'player'];
+const ONCE_PER_QUERY = [
+  'matchHistory',
+  'searchPlayers',
+  'player',
+  'goalStart',
+  'goal',
+  'setGoal',
+  'endGoal',
+];
 
 /**
  * Aliases let a single query repeat a field hundreds of times, and each repeat would call

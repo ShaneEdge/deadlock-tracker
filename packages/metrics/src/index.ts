@@ -8,5 +8,17 @@ export type {
   FilterConfig,
 } from './filtering.js';
 export { classifyMatch, classifyMatches, CONFIRMED_FILTER_CONFIG } from './filtering.js';
-export type { Metric, GoalProgressResult } from './goals.js';
-export { computeBaseline, computeGoalProgress, validateGoalTarget, splitAtGoalCreation } from './goals.js';
+export type { Metric, GoalProgressResult, GoalCompletion } from './goals.js';
+export {
+  BASELINE_WINDOW,
+  compareToStart,
+  computeBaseline,
+  computeGoalProgress,
+  CURRENT_WINDOW,
+  findGoalCompletion,
+  MIN_BASELINE_MATCHES,
+  MIN_NEW_MATCHES,
+  reachesTarget,
+  splitAtGoalCreation,
+  validateGoalTarget,
+} from './goals.js';

@@ -3,9 +3,10 @@ import type { CountedMatch } from './filtering.js';
 
 export type Metric = 'spm' | 'deaths_per_10';
 
-const MIN_NEW_MATCHES = 4;  // owner confirmed: > 3 is a sufficient sample
-const BASELINE_WINDOW = 20; // up to 20 counted matches before goal creation
-const CURRENT_WINDOW = 10;  // latest 10 counted matches after goal creation
+export const MIN_NEW_MATCHES = 4;  // owner confirmed: > 3 is a sufficient sample
+export const MIN_BASELINE_MATCHES = 5;
+export const BASELINE_WINDOW = 20; // up to 20 counted matches before goal creation
+export const CURRENT_WINDOW = 10;  // latest 10 counted matches after goal creation
 
 /** Returns a new array sorted oldest-first by start_time_s. Never mutates the input. */
 function sortedByStartTime(matches: ReadonlyArray<CountedMatch>): CountedMatch[] {
@@ -25,6 +26,21 @@ function pooled(metric: Metric, matches: ReadonlyArray<CountedMatch>): number {
 
 function higherIsBetter(metric: Metric): boolean {
   return metric === 'spm';
+}
+
+/** True when the current value is at the target or better. */
+export function reachesTarget(metric: Metric, currentValue: number, target: number): boolean {
+  return higherIsBetter(metric) ? currentValue >= target : currentValue <= target;
+}
+
+/** Progress stops at 0%, which hides getting worse. This says it directly. */
+export function compareToStart(
+  metric: Metric,
+  baseline: number,
+  currentValue: number,
+): 'better' | 'same' | 'worse' {
+  if (currentValue === baseline) return 'same';
+  return currentValue > baseline === higherIsBetter(metric) ? 'better' : 'worse';
 }
 
 /** Throws if the target is not strictly better than the baseline for the given metric. */
@@ -52,9 +68,9 @@ export function computeBaseline(
 ): number {
   const sorted = sortedByStartTime(countedMatchesBeforeGoal);
   const window = sorted.slice(-BASELINE_WINDOW);
-  if (window.length < 5) {
+  if (window.length < MIN_BASELINE_MATCHES) {
     throw new Error(
-      `Baseline requires at least 5 counted matches, got ${window.length}`,
+      `Baseline requires at least ${MIN_BASELINE_MATCHES} counted matches, got ${window.length}`,
     );
   }
   return pooled(metric, window);
@@ -105,8 +121,7 @@ export function computeGoalProgress(
   const rawProgress = (currentValue - baseline) / (target - baseline);
   const progressPercent = Math.min(1, Math.max(0, rawProgress)) * 100;
 
-  const isAtTarget = higherIsBetter(metric) ? currentValue >= target : currentValue <= target;
-  const isComplete = matchesPlayed >= CURRENT_WINDOW && isAtTarget;
+  const isComplete = matchesPlayed >= CURRENT_WINDOW && reachesTarget(metric, currentValue, target);
 
   return {
     status: isComplete ? 'complete' : 'in_progress',
@@ -116,6 +131,35 @@ export function computeGoalProgress(
     progressPercent,
     matchesPlayed,
   };
+}
+
+export interface GoalCompletion {
+  /** The match that completed the goal. */
+  match: CountedMatch;
+  /** The average over the 10 matches ending with that one. */
+  value: number;
+}
+
+/**
+ * Finds the first time the goal was met, or null if it never was.
+ *
+ * computeGoalProgress only looks at the latest 10 matches. A player could reach the target and
+ * slip back before anyone opens the page, so this goes through every run of 10 in order.
+ */
+export function findGoalCompletion(
+  metric: Metric,
+  baseline: number,
+  target: number,
+  countedMatchesAfterGoal: ReadonlyArray<CountedMatch>,
+): GoalCompletion | null {
+  const sorted = sortedByStartTime(countedMatchesAfterGoal);
+  for (let end = CURRENT_WINDOW; end <= sorted.length; end++) {
+    const run = sorted.slice(end - CURRENT_WINDOW, end);
+    const result = computeGoalProgress(metric, baseline, target, run);
+    const match = run.at(-1);
+    if (result.status === 'complete' && match) return { match, value: result.currentValue };
+  }
+  return null;
 }
 
 /**

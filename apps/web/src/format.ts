@@ -1,4 +1,4 @@
-import type { Match, Outcome, RecentAverages } from './api.js';
+import type { Match, Metric, Outcome, RecentAverages } from './api.js';
 
 // All rounding happens here. `undefined` as the language means "whatever the browser uses".
 const NO_VALUE = '–';
@@ -41,6 +41,22 @@ export function formatDate(
     ...(!isThisYear && { year: 'numeric' }),
     hour: 'numeric',
     minute: '2-digit',
+    timeZone,
+  }).format(date);
+}
+
+/** Local date without the time. Adds the year only when it is not this year. */
+export function formatDay(
+  iso: string,
+  { now = new Date(), locale, timeZone }: DateSettings = {},
+): string {
+  const date = new Date(iso);
+  const year = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone });
+  const isThisYear = year.format(date) === year.format(now);
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    ...(!isThisYear && { year: 'numeric' }),
     timeZone,
   }).format(date);
 }
@@ -99,4 +115,45 @@ export function formatWait(seconds: number): string {
 
 export function plural(count: number, one: string, many: string): string {
   return `${formatWhole(count)} ${count === 1 ? one : many}`;
+}
+
+export const METRIC_NAMES: Record<Metric, string> = {
+  SPM: 'souls per minute',
+  DEATHS_PER_10: 'deaths per 10 minutes',
+};
+
+const GOAL_DECIMALS: Record<Metric, number> = { SPM: 0, DEATHS_PER_10: 2 };
+
+/** Goals show deaths with 2 decimals, because small steps matter when comparing to a target. */
+export function formatGoalValue(metric: Metric, value: number, locale?: string): string {
+  const digits = GOAL_DECIMALS[metric];
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+/** Rounds down, so 99.7% never looks finished. */
+export function formatPercent(percent: number): string {
+  return `${Math.floor(percent)}%`;
+}
+
+/** Compares what the player sees, so a target that looks equal to the average is refused. */
+export function isBetterTarget(metric: Metric, target: number, average: number): boolean {
+  const shown = Number(average.toFixed(GOAL_DECIMALS[metric]));
+  return metric === 'SPM' ? target > shown : target < shown;
+}
+
+/** Reads what was typed, such as "1,400" or "1,25". Null when it is not a usable target. */
+export function parseTarget(metric: Metric, text: string): number | null {
+  if (metric === 'SPM') {
+    const typed = text.trim();
+    if (!/^(\d+|\d{1,3}([,. ]\d{3})+)$/.test(typed)) return null;
+    const value = Number(typed.replace(/\D/g, ''));
+    return value >= 1 && value <= 10_000 ? value : null;
+  }
+  const typed = text.trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(typed)) return null;
+  const value = Number(typed);
+  return value <= 100 ? value : null;
 }

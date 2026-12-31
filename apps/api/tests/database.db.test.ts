@@ -3,7 +3,9 @@ import type { AddressInfo, Server } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDatabase } from '../src/db/database.js';
 import type { Database } from '../src/db/database.js';
+import { createGoalStore } from '../src/db/goalStore.js';
 import { createStore } from '../src/db/store.js';
+import { createGoals } from '../src/goals.js';
 import { createGraphqlApp } from '../src/graphql.js';
 import { createMatchSync } from '../src/syncMatches.js';
 import { calledPaths, json, routedFetch, sample, samplePlayers } from './helpers.js';
@@ -27,7 +29,9 @@ afterEach(async () => {
 /** The whole app, as server.ts builds it. */
 function createApp(db: Database, fetch: typeof globalThis.fetch) {
   const store = createStore(db);
-  const app = createGraphqlApp({ getHistory: createMatchSync(store, { fetch }), profiles: store }, { fetch });
+  const getHistory = createMatchSync(store, { fetch });
+  const goals = createGoals(createGoalStore(db), getHistory);
+  const app = createGraphqlApp({ getHistory, profiles: store, goals }, { fetch });
   return async (query: string) => {
     const response = await app.fetch('http://localhost/graphql', {
       method: 'POST',
@@ -192,7 +196,7 @@ describe('setting up the tables', () => {
       await Promise.all(servers.map((db) => db.query('SELECT 1')));
       await createStore(fresh.db).saveProfile(1, { name: 'Kept', avatarUrl: null });
       const later = open(fresh.settings);
-      expect(await later.query('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }]);
+      expect(await later.query('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }, { version: 2 }]);
       expect(await createStore(later).loadProfile(1)).toEqual({ name: 'Kept', avatarUrl: null });
     } finally {
       await Promise.all(opened.splice(0).map((db) => db.close()));
@@ -204,7 +208,7 @@ describe('setting up the tables', () => {
 describe('saved profiles', () => {
   const player = samplePlayers[0]!;
   const query = `{ player(accountId: "${player.account_id}") { name avatarUrl matchesLast30Days } }`;
-  beforeEach(() => test.db.query('TRUNCATE players, matches'));
+  beforeEach(() => test.db.query('TRUNCATE players, matches, goals'));
 
   it('are used when the profile lookup fails', async () => {
     const live = await createApp(test.db, routedFetch({ profile: json([player]) }))(query);
