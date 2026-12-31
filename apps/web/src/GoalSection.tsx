@@ -13,6 +13,7 @@ export function GoalSection({ accountId }: { accountId: string }) {
   // What saving or ending gave us, until the goal is loaded again.
   const [changed, setChanged] = useState<{ goal: Goal | null } | null>(null);
   const [wantsNew, setWantsNew] = useState(false);
+  // A goal was saved, but the check afterwards failed. Only matters until a load works.
   const [unconfirmed, setUnconfirmed] = useState(false);
 
   function show(goal: Goal | null) {
@@ -23,6 +24,7 @@ export function GoalSection({ accountId }: { accountId: string }) {
   function loadAgain() {
     setChanged(null);
     setWantsNew(false);
+    setUnconfirmed(false);
     retry();
   }
 
@@ -61,12 +63,12 @@ export function GoalSection({ accountId }: { accountId: string }) {
     <GoalForm
       accountId={accountId}
       moveFocus={moveFocus}
-      cookieLost={unconfirmed}
+      cookieLost={unconfirmed && goal === null}
       onSaved={show}
       onLoadAgain={loadAgain}
       onUnconfirmed={() => {
-        setUnconfirmed(true);
         loadAgain();
+        setUnconfirmed(true);
       }}
     />
   );

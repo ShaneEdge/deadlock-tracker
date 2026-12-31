@@ -147,7 +147,8 @@ export function createGoals(
         );
       }
       const baseline = computeBaseline(metric, before);
-      // Adding decimals in another order can change the last digits, so allow for that.
+      // Ignores differences far too small to see. This only decides whether to ask again; the
+      // target is always compared exactly.
       if (Math.abs(baseline - expectedBaseline) > 1e-6) {
         throw new GoalError('START_CHANGED', 'The starting average has changed. Nothing was saved.', {
           baseline,

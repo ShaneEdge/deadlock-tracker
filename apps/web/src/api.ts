@@ -206,12 +206,27 @@ export interface NewGoal {
   expectedBaseline: number;
 }
 
+/** Long enough for a slow answer. A stuck request must not hold up other tabs for longer. */
+const OWNER_TIMEOUT_MS = 5_000;
+
+/**
+ * Makes sure this browser has its goal cookie. Tabs take turns: two asking together would get
+ * different cookies, and the second would replace the first and lose that tab's goal. In turn,
+ * the second tab already sends the first one's cookie, and the server keeps it.
+ * The browser frees the lock by itself if a tab closes or crashes.
+ */
+async function getOwnerCookie(): Promise<void> {
+  await navigator.locks.request('goal-owner', () =>
+    send('mutation { startOwner }', {}, AbortSignal.timeout(OWNER_TIMEOUT_MS)),
+  );
+}
+
 /**
  * Gets the cookie first, in its own request. If the browser drops it, the second request
  * arrives without it and the server saves nothing, so no goal is left that nobody can reach.
  */
 export async function saveGoal(goal: NewGoal): Promise<Goal> {
-  await send('mutation { startOwner }', {});
+  await getOwnerCookie();
   const data = await send<{ setGoal: Goal }>(
     `mutation (
       $accountId: ID!, $metric: Metric!, $heroId: Int, $target: Float!, $expectedBaseline: Float!

@@ -139,7 +139,7 @@ A refresh only happens when someone opens the player's page, and only once `next
 
 Without accounts, a goal belongs to a random secret in a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). `owner_id` is a SHA-256 hash of it, so reading the database is not enough to take over a goal. Only that browser can see or change the goal, and clearing cookies loses access to it. This is an accepted version 1 limit.
 
-The cookie is sent only when someone presses Save, in a request of its own. If it does not come back with the goal, nothing is saved, so no goal is left that nobody can reach. After saving, the page loads the goal again and says so if this browser did not keep the cookie.
+The cookie is sent only when someone presses Save, in a request of its own. Tabs take turns asking for it, so they all end up with the same one. If it does not come back with the goal, nothing is saved, so no goal is left that nobody can reach. After saving, the page loads the goal again and says so if this browser did not keep the cookie.
 
 - Safari may reject `Secure` cookies on `http://localhost`, so goals may not work there during development. A deployed site must use HTTPS.
 - `localhost` and `127.0.0.1` are different addresses to a browser, so a goal set on one does not show on the other.

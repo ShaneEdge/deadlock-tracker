@@ -120,6 +120,11 @@ function serve(handlers: {
     return new Response(JSON.stringify(await reply));
   });
   vi.stubGlobal('fetch', fetch);
+  // jsdom has no locks. saveGoal.test.ts covers tabs taking turns.
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { request: (_name: string, work: () => unknown) => work() },
+  });
   return fetch;
 }
 
@@ -633,6 +638,35 @@ describe('setting a goal', () => {
     await user.click(await screen.findByRole('button', { name: 'Show my goal' }));
     expect(await screen.findByRole('heading', { name: /^Your goal: 1,400/ })).toBeTruthy();
   });
+});
+
+describe('the cookie warning', () => {
+  it.each(['ended in another tab', 'met and being replaced'])(
+    'is not shown for a goal that was loaded fine after a brief failure, then %s',
+    async (what) => {
+      const isMet = what.startsWith('met');
+      const saved = goal(isMet ? { status: 'MET', metAt: '2025-06-20T12:00:00.000Z' } : {});
+      // Nothing yet; the check after saving fails; loading again works; later the goal is gone.
+      const answers = [{ data: { goal: null } }, failure('SERVER_OFF'), { data: { goal: saved } }];
+      serve({
+        goal: () => answers.shift() ?? { data: { goal: null } },
+        setGoal: () => ({ data: { setGoal: goal() } }),
+        endGoal: () => failure('GOAL_NOT_FOUND'),
+      });
+      open('/players/1001');
+      const user = userEvent.setup();
+      await user.type(await screen.findByLabelText('Target'), '1400{Enter}');
+      await screen.findByRole('heading', { name: /^Your goal/ });
+      if (isMet) {
+        await user.click(screen.getByRole('button', { name: 'Set a new goal' }));
+      } else {
+        await user.click(screen.getByRole('button', { name: 'End goal' }));
+        await user.click(screen.getByRole('button', { name: 'End goal' }));
+      }
+      await screen.findByLabelText('Target');
+      expect(screen.queryByText(/keep the cookie/)).toBeNull();
+    },
+  );
 });
 
 describe('an existing goal', () => {

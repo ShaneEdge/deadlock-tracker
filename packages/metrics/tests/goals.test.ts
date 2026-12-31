@@ -270,6 +270,50 @@ describe('compareToStart', () => {
   });
 });
 
+describe('hitting the target exactly', () => {
+  /** Ten matches. The totals matter: they come to exactly the target. */
+  const matchesOf = (seconds: number[], total: number, field: 'net_worth' | 'player_deaths') =>
+    seconds.map((match_duration_s, i) => {
+      const each = Math.floor(total / seconds.length);
+      const value = i === 0 ? total - each * (seconds.length - 1) : each;
+      return makeCountedMatch({ match_duration_s, [field]: value }, i);
+    });
+
+  // 64 deaths in 20,000 seconds is exactly 1.92 per 10 minutes.
+  const deathSeconds = [2067, 1292, 1596, 1723, 2602, 2077, 2054, 2637, 1812, 2140];
+  // 440,370 souls in 18,873 seconds is exactly 1,400 per minute.
+  const soulSeconds = [1200, 2092, 1514, 1561, 2363, 1691, 2107, 2379, 2460, 1506];
+
+  it.each([
+    ['deaths_per_10', 3, 1.92, matchesOf(deathSeconds, 64, 'player_deaths')],
+    ['spm', 1290, 1400, matchesOf(soulSeconds, 440_370, 'net_worth')],
+  ] as const)('meets a %s goal', (metric, baseline, target, matches) => {
+    const result = computeGoalProgress(metric, baseline, target, matches);
+    expect(result).toMatchObject({ status: 'complete', currentValue: target, progressPercent: 100 });
+    expect(findGoalCompletion(metric, baseline, target, matches)?.value).toBe(target);
+  });
+
+  it.each([
+    // One second less makes the deaths average 1.9201; one soul less makes 1,399.997.
+    ['deaths_per_10', 3, 1.92, matchesOf([2066, ...deathSeconds.slice(1)], 64, 'player_deaths')],
+    ['spm', 1290, 1400, matchesOf(soulSeconds, 440_369, 'net_worth')],
+  ] as const)('does not meet a %s goal that is just short', (metric, baseline, target, matches) => {
+    expect(computeGoalProgress(metric, baseline, target, matches).status).toBe('in_progress');
+    expect(findGoalCompletion(metric, baseline, target, matches)).toBeNull();
+  });
+
+  it('works for every deaths target from 0.03 to 5, whatever the match lengths', () => {
+    for (let hundredths = 3; hundredths <= 500; hundredths++) {
+      // 60,000 seconds is 100 blocks of 10 minutes, so this many deaths is exactly the target.
+      const seconds = Array.from({ length: 10 }, (_, i) => 5500 + ((hundredths * (i + 1) * 37) % 901));
+      seconds[9]! += 60_000 - seconds.reduce((sum, s) => sum + s, 0);
+      const matches = matchesOf(seconds, hundredths, 'player_deaths');
+      const target = Number((hundredths / 100).toFixed(2));
+      expect(computeGoalProgress('deaths_per_10', 9, target, matches).status).toBe('complete');
+    }
+  });
+});
+
 describe('the first real goal: 1,290.4 to 1,400 souls per minute', () => {
   it('is about 54% done at an average of 1,350', () => {
     const matches = makeCountedMatches(6, { net_worth: 1350 * 30, match_duration_s: 1800 });
