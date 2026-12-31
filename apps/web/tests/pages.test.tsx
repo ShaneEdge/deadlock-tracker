@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Match, MatchHistory, Player } from '../src/api.js';
+import type { Match, MatchHistory, Player, PlayerSearch } from '../src/api.js';
 import { App } from '../src/App.js';
 
 const owl: Player = { accountId: '1001', name: 'Night Owl', avatarUrl: null, matchesLast30Days: 42 };
@@ -32,6 +32,18 @@ const history = (changes: Partial<MatchHistory> = {}): MatchHistory => ({
   recentAverages: { matchesUsed: 10, spm: 1184.6, deathsPer10: 2.14 },
   matches: [lash],
   ...changes,
+});
+
+const found = (players: Player[], changes: Partial<PlayerSearch> = {}) => ({
+  data: {
+    searchPlayers: {
+      accountId: null,
+      players,
+      idLookupFailed: false,
+      nameLookupFailed: false,
+      ...changes,
+    },
+  },
 });
 
 type Reply = object | Promise<object>;
@@ -83,7 +95,7 @@ afterEach(() => {
 
 describe('search', () => {
   it('works with only the keyboard and opens the chosen player', async () => {
-    serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    serve({ search: () => found([owl]) });
     open('/');
     const user = userEvent.setup();
     await user.tab(); // site name
@@ -100,7 +112,7 @@ describe('search', () => {
   });
 
   it('runs a search straight from the address, and shows loading first', async () => {
-    serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    serve({ search: () => found([owl]) });
     open('/?q=night+owl');
     expect(screen.getByText('Searching...')).toBeTruthy();
     expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('night owl');
@@ -109,10 +121,46 @@ describe('search', () => {
   });
 
   it('explains missing inactive players when nobody is found', async () => {
-    serve({ search: () => ({ data: { searchPlayers: [] } }) });
+    serve({ search: () => found([]) });
     open('/?q=nobody');
     expect(await screen.findByText('No players found for “nobody”')).toBeTruthy();
     expect(screen.getByText(/no matches in the last 30 days/)).toBeTruthy();
+  });
+
+  it.each(['76561197960266730', 'https://steamcommunity.com/profiles/76561197960266730'])(
+    'offers the player page when %s has no profile',
+    async (text) => {
+      serve({ search: () => found([], { accountId: '1002' }) });
+      open(`/?q=${encodeURIComponent(text)}`);
+      const link = await screen.findByRole('link', { name: 'Open account ID 1002 anyway' });
+      expect(link.getAttribute('href')).toBe('/players/1002');
+    },
+  );
+
+  it('shows the player and says so when only the name results failed', async () => {
+    let broken = true;
+    serve({ search: () => found([owl], { accountId: '1001', nameLookupFailed: broken }) });
+    open('/?q=1001');
+    expect(await screen.findByText("Name results couldn't be loaded")).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Night Owl/ })).toBeTruthy();
+    broken = false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('1 player for “1001”');
+    expect(screen.queryByText("Name results couldn't be loaded")).toBeNull();
+  });
+
+  it('shows name results and a way forward when only the ID check failed', async () => {
+    serve({ search: () => found([owl], { accountId: '1002', idLookupFailed: true }) });
+    open('/?q=1002');
+    expect(await screen.findByText("Account ID 1002 couldn't be checked")).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Night Owl/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open account ID 1002 anyway' })).toBeTruthy();
+  });
+
+  it('does not claim zero matches when the count is unknown', async () => {
+    serve({ search: () => found([{ ...owl, matchesLast30Days: null }]) });
+    open('/?q=owl');
+    expect(await screen.findByText('Recent matches unknown')).toBeTruthy();
   });
 
   it('asks for text instead of searching for nothing', async () => {
@@ -128,14 +176,14 @@ describe('search', () => {
     const slow = new Promise<object>((resolve) => (answerSlow = resolve));
     const fetch = serve({
       search: (query) =>
-        query === 'slow' ? slow : { data: { searchPlayers: [{ ...owl, name: 'Fast Player' }] } },
+        query === 'slow' ? slow : found([{ ...owl, name: 'Fast Player' }]),
     });
     open('/?q=slow');
     const user = userEvent.setup();
     await user.clear(screen.getByRole('searchbox'));
     await user.type(screen.getByRole('searchbox'), 'fast{Enter}');
     await screen.findByText('Fast Player');
-    answerSlow({ data: { searchPlayers: [{ ...owl, name: 'Slow Player' }] } });
+    answerSlow(found([{ ...owl, name: 'Slow Player' }]));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByText('Fast Player')).toBeTruthy();
     expect(screen.queryByText('Slow Player')).toBeNull();
@@ -143,7 +191,7 @@ describe('search', () => {
   });
 
   it('searches again when the same text is submitted again', async () => {
-    const fetch = serve({ search: () => ({ data: { searchPlayers: [owl] } }) });
+    const fetch = serve({ search: () => found([owl]) });
     open('/?q=owl');
     await screen.findByText('Night Owl');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Search' }));
@@ -152,7 +200,7 @@ describe('search', () => {
 
   it('shows more players without another request, and moves focus to the first new one', async () => {
     const players = Array.from({ length: 25 }, (_, i) => ({ ...owl, accountId: String(i + 1), name: `P${i + 1}` }));
-    const fetch = serve({ search: () => ({ data: { searchPlayers: players } }) });
+    const fetch = serve({ search: () => found(players) });
     open('/?q=p');
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Show 5 more' }));
     expect(document.activeElement?.textContent).toContain('P21');
@@ -173,7 +221,7 @@ describe('errors', () => {
     for (const address of ['/?q=owl', '/players/1001']) {
       let broken = true;
       serve({
-        search: () => (broken ? failure(code, extra) : { data: { searchPlayers: [owl] } }),
+        search: () => (broken ? failure(code, extra) : found([owl])),
         history: () => (broken ? failure(code, extra) : { data: { matchHistory: history() } }),
       });
       open(address);
@@ -212,6 +260,23 @@ describe('errors', () => {
   it('has a page for unknown addresses', () => {
     open('/nope');
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy();
+  });
+});
+
+describe('Try again after a full outage', () => {
+  it('brings back the name as well as the matches', async () => {
+    let broken = true;
+    serve({
+      player: () => (broken ? failure('UPSTREAM_UNAVAILABLE') : { data: { player: owl } }),
+      history: () => (broken ? failure('UPSTREAM_UNAVAILABLE') : { data: { matchHistory: history() } }),
+    });
+    open('/players/1001');
+    const button = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Player 1001' })).toBeTruthy();
+    broken = false;
+    await userEvent.setup().click(button);
+    await screen.findByText('Lash');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Night Owl' })).toBeTruthy();
   });
 });
 

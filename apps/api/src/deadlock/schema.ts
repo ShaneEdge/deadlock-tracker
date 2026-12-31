@@ -44,8 +44,9 @@ export const MAX_ACCOUNT_ID = 4_294_967_295; // account IDs are unsigned 32-bit 
 export const apiPlayerSchema = z.object({
   account_id: z.number().int().min(1).max(MAX_ACCOUNT_ID),
   personaname: z.string(),
-  avatarmedium: z.string(),
-  matches_played_last_30d: count,
+  // Extras: a player is still worth showing without them.
+  avatarmedium: z.string().nullable().catch(null),
+  matches_played_last_30d: count.nullable().catch(null),
 });
 
 export type ApiPlayer = z.infer<typeof apiPlayerSchema>;

@@ -19,7 +19,9 @@ export function createHeroNames(options: ClientOptions): () => Promise<Map<numbe
 
   async function refresh() {
     try {
-      names = await fetchHeroNames({ timeoutMs: TIMEOUT_MS, ...options });
+      const latest = await fetchHeroNames({ timeoutMs: TIMEOUT_MS, ...options });
+      if (latest.size === 0) throw new Error('the list was empty');
+      names = latest;
       refreshAfter = Date.now() + KEEP_MS;
     } catch (error) {
       console.warn('Could not load hero names:', error instanceof Error ? error.message : error);

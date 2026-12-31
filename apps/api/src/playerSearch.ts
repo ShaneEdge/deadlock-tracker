@@ -16,7 +16,15 @@ export interface PlayerView {
   accountId: string;
   name: string;
   avatarUrl: string | null;
-  matchesLast30Days: number;
+  matchesLast30Days: number | null;
+}
+
+export interface PlayerSearchView {
+  /** The account ID that was typed, if any, even when it has no profile. */
+  accountId: string | null;
+  players: PlayerView[];
+  idLookupFailed: boolean;
+  nameLookupFailed: boolean;
 }
 
 export interface ParsedSearch {
@@ -60,18 +68,37 @@ function fromSteamId64(text: string): number | null {
   return accountId >= 1n && accountId <= BigInt(MAX_ACCOUNT_ID) ? Number(accountId) : null;
 }
 
-export async function findPlayers(input: string, options: ClientOptions): Promise<PlayerView[]> {
+/**
+ * A short number needs two lookups. If one fails, this shows what the other found and says
+ * which failed. It only throws when there is nothing to show.
+ */
+export async function findPlayers(
+  input: string,
+  options: ClientOptions,
+): Promise<PlayerSearchView> {
   const { accountId, name } = parseSearch(input);
-  const [byId, byName] = await Promise.all([
+  const [byId, byName] = await Promise.allSettled([
     accountId === null ? null : fetchPlayer(accountId, options),
     name === null ? [] : searchPlayersByName(name, options),
   ]);
+  const idMatch = byId.status === 'fulfilled' ? byId.value : null;
+  const nameMatches = byName.status === 'fulfilled' ? byName.value : [];
+
   // An exact ID goes first. The Map keeps one entry per player.
   const players = new Map<number, ApiPlayer>();
-  for (const player of byId ? [byId, ...byName] : byName) {
+  for (const player of idMatch ? [idMatch, ...nameMatches] : nameMatches) {
     if (!players.has(player.account_id)) players.set(player.account_id, player);
   }
-  return [...players.values()].map(toPlayerView);
+  if (players.size === 0) {
+    if (byId.status === 'rejected') throw byId.reason;
+    if (byName.status === 'rejected') throw byName.reason;
+  }
+  return {
+    accountId: accountId === null ? null : String(accountId),
+    players: [...players.values()].map(toPlayerView),
+    idLookupFailed: byId.status === 'rejected',
+    nameLookupFailed: byName.status === 'rejected',
+  };
 }
 
 export function toPlayerView(player: ApiPlayer): PlayerView {

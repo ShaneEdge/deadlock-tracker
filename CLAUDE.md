@@ -28,6 +28,9 @@ IDs, match IDs, names, avatars, friends or dates in fixtures.
 **The browser only talks to our server**, avatars included. Every new GraphQL field that calls
 the Deadlock API must be added to `ONCE_PER_QUERY` in `requestGuards.ts`.
 
+**The server only answers to addresses in `ALLOWED_HOSTS`** (default `localhost,127.0.0.1`; see
+`allowedHosts.ts`). Set it to the real web address when deploying; it replaces the default.
+
 **Averages come from the server**, using the pooled functions. The web page never averages rows.
 
 **Return raw floats** from metric functions; round only in the display layer.
@@ -57,6 +60,7 @@ apps/api/src/
   heroNames.ts        hero names, kept in memory for an hour
   avatars.ts          serves Steam avatars from our own address
   graphql.ts          schema, input checks, error codes
+  allowedHosts.ts     which web addresses the server answers to
   requestGuards.ts    JSON POST only; each lookup once per query
   server.ts           local HTTP server
 apps/web/src/

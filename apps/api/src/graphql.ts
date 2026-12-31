@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
+import { allowedHostsOnly, hasAllowedHost, readAllowedHosts } from './allowedHosts.js';
 import { avatars } from './avatars.js';
 import { DeadlockApiError, fetchMatchHistory, fetchPlayer } from './deadlock/client.js';
 import type { ClientOptions } from './deadlock/client.js';
@@ -27,9 +28,18 @@ const typeDefs = /* GraphQL */ `
     Players matching a Steam name, account ID, SteamID64 or steamcommunity.com/profiles link.
     Names only find players with a match in the last 30 days; the others find anyone.
     """
-    searchPlayers(query: String!): [Player!]!
+    searchPlayers(query: String!): PlayerSearch!
     "One player's profile. Null when the Deadlock API has no profile for them."
     player(accountId: ID!): Player
+  }
+
+  "A short number is looked up as both an ID and a name, so one lookup can fail alone."
+  type PlayerSearch {
+    "The account ID that was typed, if any, even when it has no profile."
+    accountId: ID
+    players: [Player!]!
+    idLookupFailed: Boolean!
+    nameLookupFailed: Boolean!
   }
 
   type Player {
@@ -37,7 +47,8 @@ const typeDefs = /* GraphQL */ `
     name: String!
     "A path on this server. Null when the player has no usable avatar."
     avatarUrl: String
-    matchesLast30Days: Int!
+    "Null when the Deadlock API did not say."
+    matchesLast30Days: Int
   }
 
   type MatchHistory {
@@ -144,12 +155,22 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
   }
 }
 
-export function createGraphqlApp(clientOptions: ClientOptions = {}) {
+export function createGraphqlApp(
+  clientOptions: ClientOptions = {},
+  allowedHosts: ReadonlySet<string> = readAllowedHosts(),
+) {
   const heroNames = createHeroNames(clientOptions);
   return createYoga({
     logging: 'warn', // the default logs every request
     cors: false, // stops other sites reading answers; jsonPostOnly stops them sending queries
-    plugins: [avatars(clientOptions), jsonPostOnly, eachLookupOncePerQuery],
+    // Yoga serves its query page before any plugin runs, so that needs the check as well.
+    graphiql: (request) => (hasAllowedHost(request, allowedHosts) ? {} : false),
+    plugins: [
+      allowedHostsOnly(allowedHosts), // first, so no other plugin runs for a wrong address
+      avatars(clientOptions),
+      jsonPostOnly,
+      eachLookupOncePerQuery,
+    ],
     schema: createSchema({
       typeDefs,
       resolvers: {

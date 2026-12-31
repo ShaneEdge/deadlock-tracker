@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { searchPlayers } from './api.js';
-import type { Player } from './api.js';
+import type { Player, PlayerSearch } from './api.js';
 import { Avatar } from './Avatar.js';
 import { plural } from './format.js';
 import { PageHeading } from './PageHeading.js';
@@ -74,26 +74,69 @@ function Results({ query }: { query: string }) {
       <div role="status">
         {state.status === 'loading' && <Loading label="Searching..." />}
         {state.status === 'failed' && <ErrorMessage error={state.error} onRetry={retry} />}
-        {state.status === 'done' && state.value.length === 0 && <NoResults query={query} />}
-        {state.status === 'done' && state.value.length > 0 && (
-          <p>
-            {plural(state.value.length, 'player', 'players')} for &ldquo;{query}&rdquo;
-          </p>
-        )}
+        {state.status === 'done' && <Outcome search={state.value} query={query} onRetry={retry} />}
       </div>
-      {state.status === 'done' && state.value.length > 0 && <PlayerList players={state.value} />}
+      {state.status === 'done' && state.value.players.length > 0 && (
+        <PlayerList players={state.value.players} />
+      )}
     </section>
   );
 }
 
-function NoResults({ query }: { query: string }) {
+function Outcome({
+  search,
+  query,
+  onRetry,
+}: {
+  search: PlayerSearch;
+  query: string;
+  onRetry: () => void;
+}) {
+  const { accountId, players, idLookupFailed, nameLookupFailed } = search;
+  if (players.length === 0) return <NoResults query={query} accountId={accountId} />;
+  return (
+    <>
+      {nameLookupFailed && (
+        <StatusMessage title="Name results couldn't be loaded">
+          <p>
+            This is the player with account ID {accountId}. Players with &ldquo;{query}&rdquo; in
+            their name are missing.
+          </p>
+          <button type="button" onClick={onRetry}>
+            Try again
+          </button>
+        </StatusMessage>
+      )}
+      {idLookupFailed && (
+        <StatusMessage title={`Account ID ${accountId} couldn't be checked`}>
+          <p>These are only the players with a matching name.</p>
+          <p>
+            <Link to={`/players/${accountId}`}>Open account ID {accountId} anyway</Link>
+          </p>
+          <button type="button" onClick={onRetry}>
+            Try again
+          </button>
+        </StatusMessage>
+      )}
+      <p>
+        {plural(players.length, 'player', 'players')} for &ldquo;{query}&rdquo;
+      </p>
+    </>
+  );
+}
+
+function NoResults({ query, accountId }: { query: string; accountId: string | null }) {
   return (
     <StatusMessage title={`No players found for “${query}”`}>
-      <InactiveHelp />
-      {/^\d{1,10}$/.test(query) && (
-        <p>
-          <Link to={`/players/${query}`}>Open account ID {query} anyway</Link>
-        </p>
+      {accountId === null ? (
+        <InactiveHelp />
+      ) : (
+        <>
+          <p>There is no profile for account ID {accountId}, but there may still be matches.</p>
+          <p>
+            <Link to={`/players/${accountId}`}>Open account ID {accountId} anyway</Link>
+          </p>
+        </>
       )}
     </StatusMessage>
   );
@@ -125,7 +168,9 @@ function PlayerList({ players }: { players: Player[] }) {
                 <span className="player-name">{name}</span>
                 <span className="player-id">ID {player.accountId}</span>
                 <span className="player-activity">
-                  {plural(player.matchesLast30Days, 'match', 'matches')} in the last 30 days
+                  {player.matchesLast30Days === null
+                    ? 'Recent matches unknown'
+                    : `${plural(player.matchesLast30Days, 'match', 'matches')} in the last 30 days`}
                 </span>
               </Link>
             </li>

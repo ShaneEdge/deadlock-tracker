@@ -53,12 +53,12 @@ h1,
 h2,
 p {
   margin: 0 0 0.5rem;
+  overflow-wrap: anywhere; /* long names and pasted links */
 }
 
 h1 {
   font-size: 1.75rem;
   line-height: 1.2;
-  overflow-wrap: anywhere;
 }
 
 h2 {

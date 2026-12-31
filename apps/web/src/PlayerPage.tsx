@@ -9,12 +9,17 @@ import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
 import { useRequest } from './useRequest.js';
 
 export function PlayerPage({ accountId }: { accountId: string }) {
-  const [profile] = useRequest(getPlayer, accountId);
+  const [profile, retryProfile] = useRequest(getPlayer, accountId);
   const [history, retry] = useRequest(getMatchHistory, accountId);
 
   // The profile is an extra. Without it, the page still works under the account ID.
   const player = profile.status === 'done' ? profile.value : null;
   const name = player?.name.trim() || `Player ${accountId}`;
+  function tryAgain() {
+    retry();
+    if (profile.status !== 'done') retryProfile();
+  }
+
   const badLink = history.status === 'failed' && history.error.code === 'BAD_USER_INPUT';
 
   if (badLink) {
@@ -41,7 +46,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
       </div>
       <div role="status">
         {history.status === 'loading' && <Loading label="Loading matches..." />}
-        {history.status === 'failed' && <ErrorMessage error={history.error} onRetry={retry} />}
+        {history.status === 'failed' && <ErrorMessage error={history.error} onRetry={tryAgain} />}
         {history.status === 'done' && <Notices history={history.value} />}
       </div>
       {history.status === 'done' && history.value.totalMatches > 0 && (

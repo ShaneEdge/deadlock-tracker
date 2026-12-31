@@ -2,7 +2,15 @@ export interface Player {
   accountId: string;
   name: string;
   avatarUrl: string | null;
-  matchesLast30Days: number;
+  matchesLast30Days: number | null;
+}
+
+export interface PlayerSearch {
+  /** The account ID that was typed, if any, even when it has no profile. */
+  accountId: string | null;
+  players: Player[];
+  idLookupFailed: boolean;
+  nameLookupFailed: boolean;
 }
 
 export type Outcome = 'WIN' | 'LOSS' | 'PENALIZED' | 'PENALIZED_PARTY' | 'NOT_SCORED' | 'UNKNOWN';
@@ -50,10 +58,15 @@ export class ApiError extends Error {
   }
 }
 
-export async function searchPlayers(query: string, signal: AbortSignal): Promise<Player[]> {
-  const data = await send<{ searchPlayers: Player[] }>(
+export async function searchPlayers(query: string, signal: AbortSignal): Promise<PlayerSearch> {
+  const data = await send<{ searchPlayers: PlayerSearch }>(
     `query ($query: String!) {
-      searchPlayers(query: $query) { accountId name avatarUrl matchesLast30Days }
+      searchPlayers(query: $query) {
+        accountId
+        idLookupFailed
+        nameLookupFailed
+        players { accountId name avatarUrl matchesLast30Days }
+      }
     }`,
     { query },
     signal,

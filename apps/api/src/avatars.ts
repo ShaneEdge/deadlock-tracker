@@ -8,8 +8,8 @@ const MAX_BYTES = 200_000; // real ones are a few KB
 const TIMEOUT_MS = 5_000;
 
 /** Turns Steam's avatar address into one on this server. */
-export function avatarPath(steamUrl: string): string | null {
-  const code = STEAM_AVATAR_URL.exec(steamUrl)?.[1];
+export function avatarPath(steamUrl: string | null): string | null {
+  const code = STEAM_AVATAR_URL.exec(steamUrl ?? '')?.[1];
   return code === undefined ? null : `/avatars/${code}.jpg`;
 }
 

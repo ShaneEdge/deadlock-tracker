@@ -23,12 +23,16 @@ async function ask(app: App, query: string, variables: Record<string, unknown> =
 }
 
 const SEARCH = `query ($q: String!) {
-  searchPlayers(query: $q) { accountId name avatarUrl matchesLast30Days }
+  searchPlayers(query: $q) {
+    accountId idLookupFailed nameLookupFailed
+    players { accountId name avatarUrl matchesLast30Days }
+  }
 }`;
 const search = (fetch: typeof globalThis.fetch, q: string) =>
   ask(createGraphqlApp({ fetch }), SEARCH, { q });
-const ids = (answer: Answer) =>
-  (answer.data?.searchPlayers as Array<{ accountId: string }>).map((p) => p.accountId);
+const found = (answer: Answer) =>
+  answer.data?.searchPlayers as { accountId: string | null; players: Array<{ accountId: string }> };
+const ids = (answer: Answer) => found(answer).players.map((p) => p.accountId);
 
 describe('searchPlayers by name', () => {
   it('encodes the name, includes barely active players, and never forces a refetch', async () => {
@@ -43,7 +47,7 @@ describe('searchPlayers by name', () => {
 
   it("keeps the API's order and points avatars at our server", async () => {
     const answer = await search(routedFetch({ search: json(samplePlayers) }), 'night owl');
-    expect(answer.data?.searchPlayers).toEqual([
+    expect(found(answer).players).toEqual([
       {
         accountId: '1001',
         name: 'Night Owl',
@@ -62,7 +66,13 @@ describe('searchPlayers by name', () => {
   it('treats 404 as nobody found', async () => {
     const fetch = routedFetch({ search: json({ error: 'No Steam profiles found.' }, { status: 404 }) });
     const answer = await search(fetch, 'nobody');
-    expect(answer).toEqual({ data: { searchPlayers: [] } });
+    expect(answer.errors).toBeUndefined();
+    expect(found(answer)).toEqual({
+      accountId: null,
+      players: [],
+      idLookupFailed: false,
+      nameLookupFailed: false,
+    });
   });
 
   it('does not offer real names, countries or friends', async () => {
@@ -70,7 +80,7 @@ describe('searchPlayers by name', () => {
     for (const field of ['realname', 'realName', 'countrycode', 'countryCode', 'friends']) {
       const answer = await ask(
         createGraphqlApp({ fetch }),
-        `{ searchPlayers(query: "owl") { ${field} } }`,
+        `{ searchPlayers(query: "owl") { players { ${field} } } }`,
       );
       expect(answer.errors?.[0]?.message).toContain('Cannot query field');
     }
@@ -86,7 +96,23 @@ describe('searchPlayers by name', () => {
       ]),
     });
     const answer = await search(fetch, 'owl');
-    expect(answer.data?.searchPlayers).toMatchObject([{ accountId: '1002', avatarUrl: null }]);
+    expect(found(answer).players).toMatchObject([{ accountId: '1002', avatarUrl: null }]);
+  });
+});
+
+describe('profiles with missing extras', () => {
+  it.each([
+    ['null', { avatarmedium: null, matches_played_last_30d: null }],
+    ['missing', { avatarmedium: undefined, matches_played_last_30d: undefined }],
+  ])('keeps a player whose avatar and match count are %s', async (_name, changes) => {
+    const row = { ...inactive, ...changes };
+    const expected = { accountId: '1002', name: 'night owl', avatarUrl: null, matchesLast30Days: null };
+    const byName = await search(routedFetch({ search: json([owl, row]) }), 'owl');
+    expect(byName.errors).toBeUndefined();
+    expect(ids(byName)).toEqual(['1001', '1002']);
+    const byId = await search(routedFetch({ profile: json([row]) }), STEAM_ID64);
+    expect(byId.errors).toBeUndefined();
+    expect(JSON.stringify(byId)).toContain(JSON.stringify(expected));
   });
 });
 
@@ -110,6 +136,38 @@ describe('searchPlayers by ID', () => {
   it('still finds an inactive player by account ID when the name search finds nobody', async () => {
     const fetch = routedFetch({ profile: json([inactive]), search: json({}, { status: 404 }) });
     expect(ids(await search(fetch, '1002'))).toEqual(['1002']);
+  });
+
+  it('still shows the player when only the name lookup fails', async () => {
+    const fetch = routedFetch({ profile: json([inactive]), search: json({}, { status: 429 }) });
+    const answer = await search(fetch, '1002');
+    expect(answer.errors).toBeUndefined();
+    expect(ids(answer)).toEqual(['1002']);
+    expect(found(answer)).toMatchObject({ nameLookupFailed: true, idLookupFailed: false });
+  });
+
+  it.each([
+    ['the name lookup', { profile: json([]), search: json({}, { status: 429 }) }, 'RATE_LIMITED'],
+    ['the ID lookup', { profile: json('', { status: 500 }), search: json({}, { status: 404 }) }, 'UPSTREAM_UNAVAILABLE'],
+  ])('is an error when %s fails and the other finds nobody', async (_name, routes, code) => {
+    const answer = await search(routedFetch(routes), '1002');
+    expect(answer.errors?.[0]?.extensions?.code).toBe(code);
+  });
+
+  it('gives back the account ID from a link that has no profile', async () => {
+    const answer = await search(
+      routedFetch({ profile: json([]) }),
+      `https://steamcommunity.com/profiles/${STEAM_ID64}`,
+    );
+    expect(found(answer)).toMatchObject({ accountId: '1002', players: [] });
+  });
+
+  it('still shows name results when only the ID lookup fails', async () => {
+    const fetch = routedFetch({ profile: json({}, { status: 500 }), search: json([owl]) });
+    const answer = await search(fetch, '1002');
+    expect(answer.errors).toBeUndefined();
+    expect(ids(answer)).toEqual(['1001']);
+    expect(found(answer)).toMatchObject({ nameLookupFailed: false, idLookupFailed: true });
   });
 
   it.each([
@@ -230,6 +288,20 @@ describe('hero names', () => {
     expect(heroCalls(fetch)).toBe(2);
   });
 
+  it('keeps the old names when a later list is empty, and asks again after a minute', async () => {
+    let list: unknown[] = sampleHeroes;
+    const fetch = routedFetch({ history, heroes: () => json(list)() });
+    const app = createGraphqlApp({ fetch });
+    await ask(app, HEROES);
+    list = [];
+    vi.setSystemTime(Date.now() + 61 * 60_000);
+    const answer = await ask(app, HEROES);
+    expect(answer.data?.matchHistory).toMatchObject({ matches: [{ heroName: 'Lash' }, {}, {}] });
+    vi.setSystemTime(Date.now() + 61_000);
+    await ask(app, HEROES);
+    expect(heroCalls(fetch)).toBe(3);
+  });
+
   it('keeps the old names when a later refresh fails', async () => {
     let works = true;
     const fetch = routedFetch({
@@ -247,7 +319,7 @@ describe('hero names', () => {
 
 describe('each lookup once per query', () => {
   it.each([
-    ['searchPlayers', '{ a: searchPlayers(query: "x") { name } b: searchPlayers(query: "y") { name } }'],
+    ['searchPlayers', '{ a: searchPlayers(query: "x") { accountId } b: searchPlayers(query: "y") { accountId } }'],
     ['player', '{ a: player(accountId: "1") { name } b: player(accountId: "2") { name } }'],
     [
       'player',
