@@ -89,7 +89,7 @@ Base URL: `https://api.deadlock-api.com` (community-run, not endorsed by Valve)
 - `account_id` is a SteamID3 number, not the longer SteamID64.
 - Do not use `force_refetch`. It is limited to 1 request per hour per IP.
 - Search defaults to players with at least 5 matches in the last 30 days. Lower `min_matches_played_last_30d` to include less active players. Name search still leaves out anyone with no matches in the last 30 days, so search also accepts an account ID, SteamID64 or `steamcommunity.com/profiles/` link.
-- Match history can return 429. The API documents that a 429 may still contain its stored matches: use them and mark them stale. Otherwise show our saved matches and when they were last updated (from milestone 4).
+- Match history can return 429. The API documents that a 429 may still contain its stored matches: use them and mark them stale. Otherwise show our saved matches and when they were last updated.
 - `start_time` is in Unix seconds.
 - An unknown player returns an empty list, not an error.
 - Validate every response at runtime; the API can change without notice.
@@ -107,11 +107,27 @@ React + TypeScript  ->  Node + GraphQL  ->  Postgres
 - `apps/api`: Node, TypeScript, GraphQL
 - `packages/metrics`: pure functions for metrics and goal rules, with no network or database code
 
-The browser never calls the Deadlock API directly. The server saves matches and refreshes a player at most once every 10 minutes.
+The browser never calls the Deadlock API directly. The server saves matches and answers from the database.
+
+### When a player is refreshed
+
+A refresh only happens when someone opens the player's page, and only once `next_sync_at` has passed:
+
+| Event | `next_sync_at` becomes |
+| --- | --- |
+| Sync starts | 1 minute from now, so a crash cannot block the player for longer |
+| Success | 10 minutes after the sync started |
+| Failure | 1 minute after it failed, or the API's wait time if longer, up to 1 hour |
+
+- One database statement checks and moves this time, so requests arriving together cause one API call, even across several servers.
+- A sync that outlives its minute saves nothing if another sync has started.
+- Saved matches are never deleted. A match absent from an answer is kept, and the page mentions how many were absent. This still counts as a success. A damaged match is not absent. If its ID is unreadable it could be any saved match, so the count of absent matches is lowered by one for each.
+- These count as failures and do not change `last_synced_at`: an error, unusable data, a 429 (even with stored matches, which only fill gaps), and an empty answer for a player with saved matches.
+- With the database off, the API is not asked for matches, because this rule could not be kept.
 
 ### Tables
 
-- `players`: account_id, name, avatar_url, last_synced_at
+- `players`: account_id, name, avatar_url, last_synced_at (last success), next_sync_at, last_problem, last_skipped_invalid, last_missing
 - `matches`: account_id + match_id (unique together), hero_id, start_time_s, duration_s, net_worth, deaths, outcome, game_mode, match_mode, abandoned_time_s
 - `goals`: id, owner_id, account_id, metric, target, baseline, hero_id, created_at, status
 
@@ -124,9 +140,9 @@ Each milestone is a separate branch and pull request.
 1. **Metrics package.** Formulas, match filtering, and goal rules, with unit tests.
 2. **One real player.** The server fetches and validates match history and returns it through GraphQL.
 3. **Match page.** Player search, match list, and loading, empty, and error states.
-4. **Database.** Save matches, avoid duplicates, and apply the 10-minute refresh rule.
+4. **Database.** Save matches, avoid duplicates, and apply the refresh rule.
 5. **Goals.** Create a goal and show its progress.
-6. **Charts and release.** Trend charts, one end-to-end test, CI, deployment, and a README.
+6. **Charts and release.** Trend charts, one end-to-end test, CI, deployment, and a README. Set `ALLOWED_HOSTS` to the real web address when deploying; it replaces the default, and without it the server refuses every visitor.
 
 ## Done when
 

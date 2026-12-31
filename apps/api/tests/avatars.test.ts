@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGraphqlApp } from '../src/graphql.js';
+import { createTestApp } from './helpers.js';
 
 const CODE = 'a'.repeat(40);
 
@@ -10,7 +10,7 @@ function imageFetch(body: BodyInit = 'jpeg bytes', init: ResponseInit = {}) {
 }
 
 const get = (fetch: typeof globalThis.fetch, path: string, init: RequestInit = {}) =>
-  createGraphqlApp({ fetch }).fetch(`http://localhost${path}`, init);
+  createTestApp({ fetch }).fetch(`http://localhost${path}`, init);
 
 describe('avatars', () => {
   it.each([undefined, 'same-origin', 'none'])('serves an image (Sec-Fetch-Site: %s)', async (site) => {

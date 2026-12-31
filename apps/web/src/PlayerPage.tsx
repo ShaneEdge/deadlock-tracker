@@ -1,8 +1,8 @@
 import { Link } from 'react-router';
 import { getMatchHistory, getPlayer } from './api.js';
-import type { MatchHistory, RecentAverages } from './api.js';
+import type { MatchHistory, RecentAverages, UpdateProblem } from './api.js';
 import { Avatar } from './Avatar.js';
-import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural } from './format.js';
+import { averagesTitle, formatDate, formatOneDecimal, formatWhole, plural, roundUpToMinute } from './format.js';
 import { MatchList } from './MatchList.js';
 import { PageHeading } from './PageHeading.js';
 import { ErrorMessage, Loading, StatusMessage } from './StatusMessage.js';
@@ -55,6 +55,7 @@ export function PlayerPage({ accountId }: { accountId: string }) {
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>
             <p className="muted">{countText(history.value)} Times are in your local time.</p>
+            <p className="muted">{updatedText(history.value)}</p>
             <MatchList matches={history.value.matches} />
           </section>
         </>
@@ -69,8 +70,31 @@ function countText({ totalMatches, matches }: MatchHistory): string {
     : `${plural(totalMatches, 'match', 'matches')}, newest first.`;
 }
 
+/** Stays true even if the Deadlock API never sends the absent matches again. */
+function updatedText({ lastUpdatedAt, missingFromLastUpdate }: MatchHistory): string {
+  const updated =
+    lastUpdatedAt === null
+      ? 'These matches have not been fully updated yet.'
+      : `Last updated ${formatDate(lastUpdatedAt)}.`;
+  if (missingFromLastUpdate === 0) return updated;
+  const absent = plural(missingFromLastUpdate, 'saved match that wasn’t', 'saved matches that weren’t');
+  return `${updated} Includes ${absent} in the latest update.`;
+}
+
+const PROBLEMS: Record<UpdateProblem, string> = {
+  RATE_LIMITED: 'The Deadlock API is busy',
+  UPSTREAM_TIMEOUT: 'The Deadlock API did not answer in time',
+  UPSTREAM_UNAVAILABLE: 'The Deadlock API isn’t working right now',
+  UPSTREAM_BAD_DATA: 'The Deadlock API sent data we could not use',
+  STALE_COPY: 'The Deadlock API is busy and sent an older list',
+  EMPTY_ANSWER: 'The Deadlock API sent no matches this time',
+};
+
 function Notices({ history }: { history: MatchHistory }) {
-  const newest = history.matches[0];
+  const problem = history.updateProblem && PROBLEMS[history.updateProblem];
+  const nextCheck =
+    history.nextUpdateAt &&
+    ` Reload after ${formatDate(roundUpToMinute(history.nextUpdateAt))} to check again.`;
   return (
     <>
       {history.totalMatches === 0 && (
@@ -78,21 +102,28 @@ function Notices({ history }: { history: MatchHistory }) {
           <p>
             They may not have played Deadlock, or the Deadlock API may not have their matches.
           </p>
+          {problem && (
+            <p>
+              The latest check failed: {problem}.{nextCheck}
+            </p>
+          )}
+          {history.lastUpdatedAt && (
+            <p>Last successful check: {formatDate(history.lastUpdatedAt)}.</p>
+          )}
         </StatusMessage>
       )}
-      {history.stale && newest && (
+      {problem && history.totalMatches > 0 && (
         <StatusMessage title="These matches may be out of date">
           <p>
-            The Deadlock API is busy and sent an older saved copy. The newest match in it is from{' '}
-            {formatDate(newest.startedAt)}.
+            {problem}, so this page shows saved matches.{nextCheck}
           </p>
         </StatusMessage>
       )}
       {history.skippedInvalid > 0 && (
-        <StatusMessage title="Some matches are missing">
+        <StatusMessage title="Some matches could not be read">
           <p>
-            {plural(history.skippedInvalid, 'match was', 'matches were')} left out because the data
-            was damaged.
+            {plural(history.skippedInvalid, 'match', 'matches')} in the last answer from the Deadlock
+            API had damaged data and could not be saved.
           </p>
         </StatusMessage>
       )}

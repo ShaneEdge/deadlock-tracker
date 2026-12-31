@@ -2,14 +2,18 @@ import { GraphQLError } from 'graphql';
 import { createSchema, createYoga } from 'graphql-yoga';
 import { allowedHostsOnly, hasAllowedHost, readAllowedHosts } from './allowedHosts.js';
 import { avatars } from './avatars.js';
-import { DeadlockApiError, fetchMatchHistory, fetchPlayer } from './deadlock/client.js';
+import { DatabaseUnavailableError } from './db/database.js';
+import type { SavedHistory, Store } from './db/store.js';
+import { DeadlockApiError, fetchPlayer } from './deadlock/client.js';
 import type { ClientOptions } from './deadlock/client.js';
 import { MAX_ACCOUNT_ID } from './deadlock/schema.js';
 import { createHeroNames } from './heroNames.js';
 import { toMatchViews, toRecentAverages } from './matchHistory.js';
 import type { MatchView } from './matchHistory.js';
 import { findPlayers, SearchInputError, toPlayerView } from './playerSearch.js';
+import type { PlayerView } from './playerSearch.js';
 import { eachLookupOncePerQuery, jsonPostOnly } from './requestGuards.js';
+import { SyncInProgressError } from './syncMatches.js';
 
 const DEFAULT_LIMIT = 20;
 const MIN_LIMIT = 1;
@@ -17,7 +21,10 @@ const MAX_LIMIT = 1000;
 
 const typeDefs = /* GraphQL */ `
   type Query {
-    "A player's matches, newest first. Can be asked for only once per query."
+    """
+    A player's saved matches, newest first. Updates them from the Deadlock API first if enough
+    time has passed. Can be asked for only once per query.
+    """
     matchHistory(
       "The short SteamID3 number, not the 17-digit SteamID64."
       accountId: ID!
@@ -29,7 +36,10 @@ const typeDefs = /* GraphQL */ `
     Names only find players with a match in the last 30 days; the others find anyone.
     """
     searchPlayers(query: String!): PlayerSearch!
-    "One player's profile. Null when the Deadlock API has no profile for them."
+    """
+    One player's profile. Null when the Deadlock API has no profile for them. If that API
+    fails, this is the profile we saved last time.
+    """
     player(accountId: ID!): Player
   }
 
@@ -53,12 +63,22 @@ const typeDefs = /* GraphQL */ `
 
   type MatchHistory {
     accountId: ID!
-    "All valid matches found, before the limit is applied."
+    "All saved matches, before the limit is applied."
     totalMatches: Int!
-    "Matches left out because the Deadlock API sent them in an unexpected format."
+    "Matches in the last answer that were ignored because their format was unexpected."
     skippedInvalid: Int!
-    "True when the Deadlock API was rate limited and sent an older stored copy."
-    stale: Boolean!
+    """
+    Saved matches that were certainly not in the last successful update. They are still included
+    here. Damaged matches are not counted, and one with an unreadable ID lowers this by one,
+    because it could have been any of them.
+    """
+    missingFromLastUpdate: Int!
+    "UTC date and time of the last successful update. Null if there has never been one."
+    lastUpdatedAt: String
+    "UTC date and time from which the Deadlock API may be asked again."
+    nextUpdateAt: String
+    "Why the last update failed. Null when it worked."
+    updateProblem: UpdateProblem
     "Uses the full history, whatever the limit."
     recentAverages: RecentAverages!
     matches: [Match!]!
@@ -96,6 +116,17 @@ const typeDefs = /* GraphQL */ `
     counted: Boolean!
     "Why the match does not count. Can hold several reasons; empty when it counts."
     exclusionReasons: [String!]!
+  }
+
+  enum UpdateProblem {
+    RATE_LIMITED
+    UPSTREAM_TIMEOUT
+    UPSTREAM_UNAVAILABLE
+    UPSTREAM_BAD_DATA
+    "The Deadlock API was busy and sent an older list of matches."
+    STALE_COPY
+    "The Deadlock API sent no matches, although we have some saved."
+    EMPTY_ANSWER
   }
 
   enum Mode {
@@ -145,6 +176,13 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
     return await load();
   } catch (error) {
     if (error instanceof SearchInputError) throw badInput(error.message);
+    if (error instanceof DatabaseUnavailableError) {
+      throw new GraphQLError(error.message, { extensions: { code: error.code } });
+    }
+    if (error instanceof SyncInProgressError) {
+      const { message, retryAfterSeconds } = error;
+      throw new GraphQLError(message, { extensions: { code: 'SYNC_IN_PROGRESS', retryAfterSeconds } });
+    }
     if (!(error instanceof DeadlockApiError)) throw error; // Yoga hides unexpected errors
     throw new GraphQLError(error.message, {
       extensions: {
@@ -155,7 +193,46 @@ async function lookUp<T>(load: () => Promise<T>): Promise<T> {
   }
 }
 
+/** What the resolvers need from the database. */
+export interface PlayerData {
+  getHistory: (accountId: number) => Promise<SavedHistory>;
+  profiles: Pick<Store, 'saveProfile' | 'loadProfile'>;
+}
+
+/** Looks up a profile and remembers it. Falls back to the saved one if the API fails. */
+async function getPlayer(
+  accountId: number,
+  profiles: PlayerData['profiles'],
+  clientOptions: ClientOptions,
+): Promise<PlayerView | null> {
+  try {
+    const player = await fetchPlayer(accountId, clientOptions);
+    if (player === null) return null;
+    await profiles
+      .saveProfile(accountId, { name: player.personaname, avatarUrl: player.avatarmedium })
+      .catch(logProfileProblem); // still worth showing when it cannot be saved
+    return toPlayerView(player);
+  } catch (error) {
+    if (!(error instanceof DeadlockApiError)) throw error;
+    const saved = await profiles.loadProfile(accountId).catch(logProfileProblem);
+    if (!saved) throw error;
+    return toPlayerView({
+      account_id: accountId,
+      personaname: saved.name,
+      avatarmedium: saved.avatarUrl,
+      matches_played_last_30d: null,
+    });
+  }
+}
+
+function logProfileProblem(error: unknown): null {
+  // The database logs its own outages.
+  if (!(error instanceof DatabaseUnavailableError)) console.warn('Profile storage failed:', error);
+  return null;
+}
+
 export function createGraphqlApp(
+  { getHistory, profiles }: PlayerData,
   clientOptions: ClientOptions = {},
   allowedHosts: ReadonlySet<string> = readAllowedHosts(),
 ) {
@@ -183,23 +260,25 @@ export function createGraphqlApp(
             const accountId = parseAccountId(args.accountId);
             const limit = parseLimit(args.limit);
 
-            const history = await lookUp(() => fetchMatchHistory(accountId, clientOptions));
+            const history = await lookUp(() => getHistory(accountId));
             const matches = toMatchViews(history.matches);
             return {
               accountId: String(accountId),
               totalMatches: matches.length,
               skippedInvalid: history.skippedInvalid,
-              stale: history.stale,
+              missingFromLastUpdate: history.missing,
+              lastUpdatedAt: history.lastUpdatedAt?.toISOString() ?? null,
+              nextUpdateAt: history.nextUpdateAt?.toISOString() ?? null,
+              updateProblem: history.problem,
               recentAverages: toRecentAverages(matches),
               matches: matches.slice(0, limit),
             };
           },
           searchPlayers: (_parent: unknown, args: { query: string }) =>
             lookUp(() => findPlayers(args.query, clientOptions)),
-          player: async (_parent: unknown, args: { accountId: string }) => {
+          player: (_parent: unknown, args: { accountId: string }) => {
             const accountId = parseAccountId(args.accountId);
-            const player = await lookUp(() => fetchPlayer(accountId, clientOptions));
-            return player && toPlayerView(player);
+            return lookUp(() => getPlayer(accountId, profiles, clientOptions));
           },
         },
         Match: {

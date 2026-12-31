@@ -2,12 +2,11 @@ import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readAllowedHosts } from '../src/allowedHosts.js';
-import { createGraphqlApp } from '../src/graphql.js';
-import { json, routedFetch, samplePlayers } from './helpers.js';
+import { createTestApp, json, routedFetch, samplePlayers } from './helpers.js';
 
 // A real server, because the Host header is what a browser sends over the network.
 const fetch = routedFetch({ profile: json([samplePlayers[0]]) });
-const server = createServer(createGraphqlApp({ fetch }));
+const server = createServer(createTestApp({ fetch }));
 beforeAll(() => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)));
 afterAll(() => server.close());
 
@@ -59,7 +58,7 @@ describe('the ALLOWED_HOSTS setting', () => {
   it('replaces the defaults when set', async () => {
     const hosts = readAllowedHosts(' Tracker.example.com, www.example.com ');
     expect([...hosts]).toEqual(['tracker.example.com', 'www.example.com']);
-    const app = createGraphqlApp({ fetch }, hosts);
+    const app = createTestApp({ fetch }, hosts);
     const ask = (address: string) => app.fetch(`${address}/graphql`, { headers: { accept: 'text/html' } });
     expect((await ask('https://tracker.example.com')).status).toBe(200);
     expect((await ask('http://localhost:4000')).status).toBe(403);

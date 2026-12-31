@@ -45,6 +45,11 @@ export function formatDate(
   }).format(date);
 }
 
+/** Dates are shown without seconds, so "after 12:05" could be too early. This gives 12:06. */
+export function roundUpToMinute(iso: string): string {
+  return new Date(Math.ceil(Date.parse(iso) / 60_000) * 60_000).toISOString();
+}
+
 const STREET_BRAWL = 4;
 
 export function modeName(match: Pick<Match, 'mode' | 'gameMode'>): string {
@@ -84,6 +89,12 @@ export function exclusionReasons(match: Pick<Match, 'exclusionReasons' | 'gameMo
 export function averagesTitle({ matchesUsed }: RecentAverages): string {
   if (matchesUsed >= 10) return 'Last 10 counted matches';
   return `Based on ${plural(matchesUsed, 'counted match', 'counted matches')} (fewer than 10 available)`;
+}
+
+/** Rounds minutes up, so nobody is told to come back too early. */
+export function formatWait(seconds: number): string {
+  if (seconds < 60) return plural(seconds, 'second', 'seconds');
+  return plural(Math.ceil(seconds / 60), 'minute', 'minutes');
 }
 
 export function plural(count: number, one: string, many: string): string {

@@ -31,7 +31,7 @@ function refuse(message: string, status: number, headers: Record<string, string>
   });
 }
 
-/** Each of these fields calls the Deadlock API every time it appears in a query. */
+/** Each of these fields can call the Deadlock API every time it appears in a query. */
 const ONCE_PER_QUERY = ['matchHistory', 'searchPlayers', 'player'];
 
 /**

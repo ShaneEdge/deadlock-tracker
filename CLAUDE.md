@@ -4,7 +4,10 @@
 ```
 npm run dev       # start the server and the web page: http://localhost:5173
 npm run build     # compile packages/metrics, apps/api and apps/web to dist/
-npm test          # run all unit tests
+npm run db:up     # start the development database (needs Docker and .env; see .env.example)
+npm run db:down   # stop it; the data is kept
+npm test          # start the test database and run all tests
+npm run test:unit # only the tests that need no database
 npm run typecheck # type-check all packages
 npm run lint      # lint all packages
 npm run start:api # build, then serve GraphQL at http://localhost:4000/graphql
@@ -22,6 +25,14 @@ Use `CONFIRMED_FILTER_CONFIG` from `filtering.ts`.
 
 **Tests never call the live API.** Use `apps/api/tests/fixtures`. Never commit real account
 IDs, match IDs, names, avatars, friends or dates in fixtures.
+
+**Database tests are named `*.db.test.ts`** and use the throwaway Postgres on port 5433. They must
+never read `.env` or touch the development database.
+
+**Never delete saved matches, and never contact the Deadlock API for matches without a
+reservation** (`store.ts:reserveSync`). The timing rule is in SPEC.md.
+
+**Never edit a released migration** in `migrations.ts`; add a new one to the end.
 
 **Never send `force_refetch`** to the Deadlock API.
 
@@ -45,7 +56,7 @@ the Deadlock API must be added to `ONCE_PER_QUERY` in `requestGuards.ts`.
 source (e.g. `'./formulas.js'`). This is required for Node.js ESM. Vitest resolves
 `.js` to `.ts` automatically.
 
-## Architecture (milestone 3 scope)
+## Architecture (milestone 4 scope)
 ```
 packages/metrics/src/
   formulas.ts   SPM, deaths per 10, pooled averages
@@ -55,7 +66,11 @@ packages/metrics/src/
 apps/api/src/
   deadlock/schema.ts  runtime validation of API matches (zod)
   deadlock/client.ts  every Deadlock API request; timeouts, 429s, bad data
-  matchHistory.ts     turns API matches into what GraphQL returns; recent averages
+  db/database.ts      Postgres connection, transactions, "database is off" errors
+  db/migrations.ts    creates and changes the tables
+  db/store.ts         all SQL for players and matches
+  syncMatches.ts      updates a player if allowed, then gives the saved matches
+  matchHistory.ts     turns saved matches into what GraphQL returns; recent averages
   playerSearch.ts     reads a name, account ID, SteamID64 or profile link
   heroNames.ts        hero names, kept in memory for an hour
   avatars.ts          serves Steam avatars from our own address

@@ -1,5 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { vi } from 'vitest';
+import { fetchMatchHistory } from '../src/deadlock/client.js';
+import type { ClientOptions } from '../src/deadlock/client.js';
+import { createGraphqlApp } from '../src/graphql.js';
+
+/**
+ * The app without a database: every request goes to the (fake) Deadlock API and nothing is
+ * saved. For tests about everything except saving; those are in the *.db.test.ts files.
+ */
+export function createTestApp(clientOptions: ClientOptions, allowedHosts?: ReadonlySet<string>) {
+  return createGraphqlApp(
+    {
+      getHistory: async (accountId) => {
+        const { matches, skippedInvalid, stale } = await fetchMatchHistory(accountId, clientOptions);
+        return {
+          matches,
+          skippedInvalid,
+          missing: 0,
+          lastUpdatedAt: null,
+          nextUpdateAt: null,
+          secondsUntilNextUpdate: 0,
+          problem: stale ? 'STALE_COPY' : null,
+        };
+      },
+      profiles: { saveProfile: async () => {}, loadProfile: async () => null },
+    },
+    clientOptions,
+    allowedHosts,
+  );
+}
 
 /**
  * Real rows from the Deadlock API with the account ID, match IDs and dates replaced.

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGraphqlApp } from '../src/graphql.js';
 import { toMatchViews, toOutcome } from '../src/matchHistory.js';
-import { fakeFetch, sample } from './helpers.js';
+import { createTestApp, fakeFetch, sample } from './helpers.js';
 
 const QUERY = /* GraphQL */ `
   query ($accountId: ID!, $limit: Int) {
@@ -9,7 +8,7 @@ const QUERY = /* GraphQL */ `
       accountId
       totalMatches
       skippedInvalid
-      stale
+      updateProblem
       matches {
         id
         startedAt
@@ -28,7 +27,7 @@ interface Result {
   data?: {
     matchHistory: {
       totalMatches: number;
-      stale: boolean;
+      updateProblem: string | null;
       matches: Array<Record<string, unknown>>;
     };
   } | null;
@@ -36,7 +35,7 @@ interface Result {
 }
 
 async function run(fetch: typeof globalThis.fetch, variables: Record<string, unknown> = {}) {
-  const response = await createGraphqlApp({ fetch }).fetch('http://localhost/graphql', {
+  const response = await createTestApp({ fetch }).fetch('http://localhost/graphql', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query: QUERY, variables: { accountId: '1001', ...variables } }),
@@ -91,9 +90,9 @@ describe('matchHistory', () => {
     expect(data?.matchHistory).toMatchObject({ totalMatches: 0, matches: [] });
   });
 
-  it('passes on the stale flag', async () => {
+  it('says when the API sent an older copy', async () => {
     const { data } = await run(fakeFetch(sample, { status: 429 }));
-    expect(data?.matchHistory.stale).toBe(true);
+    expect(data?.matchHistory.updateProblem).toBe('STALE_COPY');
   });
 });
 
@@ -205,7 +204,7 @@ describe('oversized numbers', () => {
 });
 
 function send(fetch: typeof globalThis.fetch, init: RequestInit, search = '') {
-  return createGraphqlApp({ fetch }).fetch(`http://localhost/graphql${search}`, init);
+  return createTestApp({ fetch }).fetch(`http://localhost/graphql${search}`, init);
 }
 
 function postJson(fetch: typeof globalThis.fetch, body: Record<string, unknown>) {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGraphqlApp } from '../src/graphql.js';
-import { fakeFetch, sample } from './helpers.js';
+import { createTestApp, fakeFetch, sample } from './helpers.js';
 
 const DAY = 86_400;
 const START = 1_767_225_600;
@@ -23,7 +22,7 @@ function match(daysAgo: number, changes: Record<string, unknown> = {}) {
 }
 
 async function averages(rows: unknown[], limit = 20) {
-  const response = await createGraphqlApp({ fetch: fakeFetch(rows) }).fetch('http://localhost/graphql', {
+  const response = await createTestApp({ fetch: fakeFetch(rows) }).fetch('http://localhost/graphql', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({

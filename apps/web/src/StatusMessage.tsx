@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ApiError } from './api.js';
-import { plural } from './format.js';
+import { formatWait } from './format.js';
 
 export function StatusMessage({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -47,7 +47,7 @@ function describe(error: ApiError): { title: string; body: ReactNode; canRetry: 
         body:
           error.retryAfterSeconds === null
             ? 'The Deadlock API asked us to slow down. Wait a minute, then try again.'
-            : `The Deadlock API asked us to slow down. Try again in ${plural(error.retryAfterSeconds, 'second', 'seconds')}.`,
+            : `The Deadlock API asked us to slow down. Try again in ${formatWait(error.retryAfterSeconds)}.`,
         canRetry: true,
       };
     case 'UPSTREAM_TIMEOUT':
@@ -55,7 +55,37 @@ function describe(error: ApiError): { title: string; body: ReactNode; canRetry: 
     case 'UPSTREAM_BAD_DATA':
       return {
         title: "The Deadlock API isn't working right now",
-        body: "This isn't a problem with your search. Try again in a few minutes.",
+        body: `This isn't a problem with your search. Try again in ${
+          error.retryAfterSeconds === null ? 'a few minutes' : formatWait(error.retryAfterSeconds)
+        }.`,
+        canRetry: true,
+      };
+    case 'SYNC_IN_PROGRESS':
+      return {
+        title: "This player's matches are still loading",
+        body: 'They are being fetched for the first time. Try again in a few seconds.',
+        canRetry: true,
+      };
+    case 'DATABASE_UNAVAILABLE':
+      return {
+        title: "This app's database isn't running",
+        body: (
+          <>
+            Check that Docker Desktop is open and run <code>npm run db:up</code>, then try again.
+          </>
+        ),
+        canRetry: true,
+      };
+    case 'DATABASE_LOGIN_FAILED':
+      return {
+        title: "This app can't log in to its database",
+        body: (
+          <>
+            The database is running but refused the login. Check <code>PGPASSWORD</code> in{' '}
+            <code>.env</code>. It must be the password the database was first started with. Then
+            restart the app.
+          </>
+        ),
         canRetry: true,
       };
     case 'SERVER_OFF':
