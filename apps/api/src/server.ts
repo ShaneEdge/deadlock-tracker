@@ -1,9 +1,23 @@
 import { createServer } from 'node:http';
+import { createDatabase } from './db/database.js';
+import { createStore } from './db/store.js';
 import { createGraphqlApp } from './graphql.js';
+import { createMatchSync } from './syncMatches.js';
 
 const HOST = '127.0.0.1'; // reachable from this computer only
 const PORT = 4000;
 
-createServer(createGraphqlApp()).listen(PORT, HOST, () => {
+const database = createDatabase();
+const store = createStore(database);
+const app = createGraphqlApp({ getHistory: createMatchSync(store), profiles: store });
+
+createServer(app).listen(PORT, HOST, () => {
   console.log(`GraphQL server ready at http://localhost:${PORT}/graphql (Ctrl+C to stop)`);
 });
+
+// Only a check, so a problem shows up here straight away. The server works without it, and
+// connects by itself once the database is on.
+database.query('SELECT 1').then(
+  () => console.log('Database ready.'),
+  () => console.warn('Player pages need the database. Start it with: npm run db:up'),
+);

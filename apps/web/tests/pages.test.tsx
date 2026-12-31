@@ -28,7 +28,10 @@ const lash: Match = {
 const history = (changes: Partial<MatchHistory> = {}): MatchHistory => ({
   totalMatches: changes.matches?.length ?? 1,
   skippedInvalid: 0,
-  stale: false,
+  missingFromLastUpdate: 0,
+  lastUpdatedAt: '2025-06-11T12:00:00.000Z',
+  nextUpdateAt: '2025-06-11T12:10:00.000Z',
+  updateProblem: null,
   recentAverages: { matchesUsed: 10, spm: 1184.6, deathsPer10: 2.14 },
   matches: [lash],
   ...changes,
@@ -213,6 +216,9 @@ describe('errors', () => {
   it.each([
     ['RATE_LIMITED', { retryAfterSeconds: 30 }, 'Too many requests right now', 'Try again in 30 seconds.'],
     ['RATE_LIMITED', {}, 'Too many requests right now', 'Wait a minute'],
+    ['UPSTREAM_TIMEOUT', { retryAfterSeconds: 61 }, "The Deadlock API isn't working right now", 'Try again in 2 minutes.'],
+    ['DATABASE_UNAVAILABLE', {}, "This app's database isn't running", 'npm run db:up'],
+    ['SYNC_IN_PROGRESS', { retryAfterSeconds: 58 }, "This player's matches are still loading", 'a few seconds'],
     ['UPSTREAM_TIMEOUT', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
     ['UPSTREAM_UNAVAILABLE', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
     ['UPSTREAM_BAD_DATA', {}, "The Deadlock API isn't working right now", "isn't a problem with your search"],
@@ -350,12 +356,46 @@ describe('player page', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('warns about old data and damaged matches, and still shows the rest', async () => {
-    openHistory(history({ stale: true, skippedInvalid: 2 }));
-    expect(await screen.findByText('These matches may be out of date')).toBeTruthy();
-    expect(screen.getByText(/newest match in it is from .*2025/)).toBeTruthy();
-    expect(screen.getByText(/2 matches were left out/)).toBeTruthy();
+  it('warns about damaged matches, and still shows the rest', async () => {
+    openHistory(history({ skippedInvalid: 2 }));
+    expect(await screen.findByText(/^2 matches in the last answer .* could not be saved/)).toBeTruthy();
     expect(screen.getByText('Lash')).toBeTruthy();
+  });
+
+  it.each([
+    ['2025-06-11T12:00:00.000Z', /^Last updated .*2025.*\.$/],
+    [null, 'These matches have not been fully updated yet.'],
+  ])('says when the matches were last updated (%s), with no warnings', async (lastUpdatedAt, text) => {
+    openHistory(history({ lastUpdatedAt }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it.each([
+    ['RATE_LIMITED', 'is busy,'],
+    ['UPSTREAM_TIMEOUT', 'did not answer in time'],
+    ['UPSTREAM_UNAVAILABLE', 'working right now'],
+    ['UPSTREAM_BAD_DATA', 'data we could not use'],
+    ['STALE_COPY', 'sent an older list'],
+    ['EMPTY_ANSWER', 'sent no matches this time'],
+  ] as const)('shows saved matches and the next check after %s', async (updateProblem, reason) => {
+    openHistory(history({ updateProblem }));
+    expect(await screen.findByText('These matches may be out of date')).toBeTruthy();
+    const notice = screen.getByRole('status').textContent;
+    expect(notice).toContain(reason);
+    expect(notice).toMatch(/Reload after .*2025.* to check again\./);
+    expect(screen.getByText('Lash')).toBeTruthy();
+    expect(screen.getByText(/^Last updated/)).toBeTruthy();
+  });
+
+  it.each([
+    [1, 'Includes 1 saved match that wasn’t in the latest update.'],
+    [10, 'Includes 10 saved matches that weren’t in the latest update.'],
+  ])('mentions %i absent matches in plain small text, not as a warning', async (missingFromLastUpdate, text) => {
+    openHistory(history({ missingFromLastUpdate }));
+    const note = await screen.findByText(new RegExp(text));
+    expect(note.className).toBe('muted');
+    expect(screen.getByRole('status').textContent).toBe('');
   });
 
   it('works without a profile or hero names, and shows a dash for missing stats', async () => {

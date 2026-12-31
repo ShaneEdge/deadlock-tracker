@@ -1,0 +1,22 @@
+# The development database. Settings come from .env (copy .env.example to make one).
+name: deadlock-tracker
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${PGUSER:?Copy .env.example to .env first}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set PGPASSWORD in .env}
+      POSTGRES_DB: ${PGDATABASE:?Copy .env.example to .env first}
+    ports:
+      - '127.0.0.1:${PGPORT:-5432}:5432' # reachable from this computer only
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  data:

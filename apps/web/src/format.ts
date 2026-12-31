@@ -86,6 +86,12 @@ export function averagesTitle({ matchesUsed }: RecentAverages): string {
   return `Based on ${plural(matchesUsed, 'counted match', 'counted matches')} (fewer than 10 available)`;
 }
 
+/** Rounds minutes up, so nobody is told to come back too early. */
+export function formatWait(seconds: number): string {
+  if (seconds < 60) return plural(seconds, 'second', 'seconds');
+  return plural(Math.ceil(seconds / 60), 'minute', 'minutes');
+}
+
 export function plural(count: number, one: string, many: string): string {
   return `${formatWhole(count)} ${count === 1 ? one : many}`;
 }

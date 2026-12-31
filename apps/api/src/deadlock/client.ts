@@ -31,6 +31,8 @@ export interface FetchedHistory {
   skippedInvalid: number;
   /** True when the API was rate limited and sent its stored copy instead. */
   stale: boolean;
+  /** How long the API asked us to wait, when it said so with a stored copy. */
+  retryAfterSeconds: number | null;
 }
 
 export interface ClientOptions {
@@ -53,11 +55,16 @@ export async function fetchMatchHistory(
     // The API documents that a 429 can still carry the stored match list.
     const stored = parseRows(text, apiMatchSchema);
     if (stored !== null && stored.rows.length > 0) {
-      return { matches: stored.rows, skippedInvalid: stored.skippedInvalid, stale: true };
+      return {
+        matches: stored.rows,
+        skippedInvalid: stored.skippedInvalid,
+        stale: true,
+        retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')),
+      };
     }
   }
   const { rows, skippedInvalid } = readList(response, text, apiMatchSchema, 'matches');
-  return { matches: rows, skippedInvalid, stale: false };
+  return { matches: rows, skippedInvalid, stale: false, retryAfterSeconds: null };
 }
 
 /**
@@ -147,6 +154,7 @@ function readList<Schema extends z.ZodType>(
     throw new DeadlockApiError(
       'UPSTREAM_UNAVAILABLE',
       `The Deadlock API returned an error (HTTP ${response.status}).`,
+      parseRetryAfter(response.headers.get('retry-after')),
     );
   }
 

@@ -38,10 +38,24 @@ export interface RecentAverages {
   deathsPer10: number | null;
 }
 
+export type UpdateProblem =
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_TIMEOUT'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'UPSTREAM_BAD_DATA'
+  | 'STALE_COPY'
+  | 'EMPTY_ANSWER';
+
 export interface MatchHistory {
   totalMatches: number;
   skippedInvalid: number;
-  stale: boolean;
+  /** Saved matches that were not in the last successful update. */
+  missingFromLastUpdate: number;
+  /** Null if no update has ever fully worked. */
+  lastUpdatedAt: string | null;
+  nextUpdateAt: string | null;
+  /** Null when the last update worked. */
+  updateProblem: UpdateProblem | null;
   recentAverages: RecentAverages;
   matches: Match[];
 }
@@ -95,7 +109,10 @@ export async function getMatchHistory(
       matchHistory(accountId: $accountId, limit: 1000) {
         totalMatches
         skippedInvalid
-        stale
+        missingFromLastUpdate
+        lastUpdatedAt
+        nextUpdateAt
+        updateProblem
         recentAverages { matchesUsed spm deathsPer10 }
         matches {
           id heroId heroName startedAt durationSeconds netWorth deaths gameMode mode outcome

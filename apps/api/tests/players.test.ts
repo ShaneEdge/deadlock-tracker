@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGraphqlApp } from '../src/graphql.js';
 import { parseSearch } from '../src/playerSearch.js';
-import { calledPaths, json, routedFetch, sample, sampleHeroes, samplePlayers } from './helpers.js';
+import { calledPaths, createTestApp, json, routedFetch, sample, sampleHeroes, samplePlayers } from './helpers.js';
 
 const [owl, inactive] = samplePlayers as [Record<string, unknown>, Record<string, unknown>];
 const STEAM_ID64 = '76561197960266730'; // account ID 1002
@@ -11,7 +10,7 @@ interface Answer {
   errors?: Array<{ message: string; extensions?: Record<string, unknown> }>;
 }
 
-type App = ReturnType<typeof createGraphqlApp>;
+type App = ReturnType<typeof createTestApp>;
 
 async function ask(app: App, query: string, variables: Record<string, unknown> = {}) {
   const response = await app.fetch('http://localhost/graphql', {
@@ -29,7 +28,7 @@ const SEARCH = `query ($q: String!) {
   }
 }`;
 const search = (fetch: typeof globalThis.fetch, q: string) =>
-  ask(createGraphqlApp({ fetch }), SEARCH, { q });
+  ask(createTestApp({ fetch }), SEARCH, { q });
 const found = (answer: Answer) =>
   answer.data?.searchPlayers as { accountId: string | null; players: Array<{ accountId: string }> };
 const ids = (answer: Answer) => found(answer).players.map((p) => p.accountId);
@@ -79,7 +78,7 @@ describe('searchPlayers by name', () => {
     const fetch = routedFetch({ search: json(samplePlayers) });
     for (const field of ['realname', 'realName', 'countrycode', 'countryCode', 'friends']) {
       const answer = await ask(
-        createGraphqlApp({ fetch }),
+        createTestApp({ fetch }),
         `{ searchPlayers(query: "owl") { players { ${field} } } }`,
       );
       expect(answer.errors?.[0]?.message).toContain('Cannot query field');
@@ -220,7 +219,7 @@ describe('player', () => {
   const PLAYER = '{ player(accountId: "1002") { accountId name } }';
 
   it('finds an inactive player', async () => {
-    const answer = await ask(createGraphqlApp({ fetch: routedFetch({ profile: json([inactive]) }) }), PLAYER);
+    const answer = await ask(createTestApp({ fetch: routedFetch({ profile: json([inactive]) }) }), PLAYER);
     expect(answer.data?.player).toEqual({ accountId: '1002', name: 'night owl' });
   });
 
@@ -229,7 +228,7 @@ describe('player', () => {
     ['a 404', json({}, { status: 404 })],
     ['someone else', json([owl])],
   ])('gives nothing, not an error, for %s', async (_name, profile) => {
-    const answer = await ask(createGraphqlApp({ fetch: routedFetch({ profile }) }), PLAYER);
+    const answer = await ask(createTestApp({ fetch: routedFetch({ profile }) }), PLAYER);
     expect(answer).toEqual({ data: { player: null } });
   });
 });
@@ -251,7 +250,7 @@ describe('hero names', () => {
 
   it('includes disabled heroes, and is empty for one it does not know', async () => {
     const answer = await ask(
-      createGraphqlApp({ fetch: routedFetch({ history, heroes: json(sampleHeroes) }) }),
+      createTestApp({ fetch: routedFetch({ history, heroes: json(sampleHeroes) }) }),
       HEROES,
     );
     expect(answer.data?.matchHistory).toEqual({
@@ -265,7 +264,7 @@ describe('hero names', () => {
 
   it('fetches the list once an hour, even when players load at the same time', async () => {
     const fetch = routedFetch({ history, heroes: json(sampleHeroes) });
-    const app = createGraphqlApp({ fetch });
+    const app = createTestApp({ fetch });
     await Promise.all([ask(app, HEROES), ask(app, HEROES)]);
     vi.setSystemTime(Date.now() + 59 * 60_000);
     await ask(app, HEROES);
@@ -277,7 +276,7 @@ describe('hero names', () => {
 
   it('still returns matches when the list fails, and waits a minute before asking again', async () => {
     const fetch = routedFetch({ history, heroes: json('oops', { status: 500 }) });
-    const app = createGraphqlApp({ fetch });
+    const app = createTestApp({ fetch });
     const answer = await ask(app, HEROES);
     expect(answer.errors).toBeUndefined();
     expect(answer.data?.matchHistory).toMatchObject({ matches: [{ heroName: null }, {}, {}] });
@@ -291,7 +290,7 @@ describe('hero names', () => {
   it('keeps the old names when a later list is empty, and asks again after a minute', async () => {
     let list: unknown[] = sampleHeroes;
     const fetch = routedFetch({ history, heroes: () => json(list)() });
-    const app = createGraphqlApp({ fetch });
+    const app = createTestApp({ fetch });
     await ask(app, HEROES);
     list = [];
     vi.setSystemTime(Date.now() + 61 * 60_000);
@@ -308,7 +307,7 @@ describe('hero names', () => {
       history,
       heroes: () => (works ? json(sampleHeroes) : json('oops', { status: 500 }))(),
     });
-    const app = createGraphqlApp({ fetch });
+    const app = createTestApp({ fetch });
     await ask(app, HEROES);
     works = false;
     vi.setSystemTime(Date.now() + 61 * 60_000);
@@ -327,7 +326,7 @@ describe('each lookup once per query', () => {
     ],
   ])('refuses repeated %s without calling the API', async (field, query) => {
     const fetch = routedFetch({});
-    const answer = await ask(createGraphqlApp({ fetch }), query);
+    const answer = await ask(createTestApp({ fetch }), query);
     expect(fetch).not.toHaveBeenCalled();
     expect(answer.errors?.[0]?.message).toBe(`Ask for ${field} only once per query.`);
   });
